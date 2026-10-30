@@ -1,5 +1,5 @@
 from datetime import date
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -107,6 +107,91 @@ async def route_risk(body: RouteRiskIn, db: AsyncSession = Depends(get_db)):
     return await place_names.attach(
         db, await historical_service.get_zone_risk_profiles_along_route(body.waypoints, body.corridor_m, db),
         "center_latitude", "center_longitude")
+
+
+class PathRiskIn(BaseModel):
+    """A path to analyse section by section."""
+    waypoints: List[Tuple[float, float]] = Field(..., description=(
+        "The path polyline as `[latitude, longitude]` pairs (WGS84 degrees), 2 to 20 000 points."),
+        examples=[[[4.0511, 9.7679], [4.0620, 9.7350]]])
+    corridor_m: float = Field(settings.HISTORICAL_ROUTE_CORRIDOR_M, ge=10, le=500, description=(
+        "Half-width of the corridor around the path, metres (default `HISTORICAL_ROUTE_CORRIDOR_M`)."))
+    unit_m: float = Field(1000.0, ge=250, le=10_000, description=(
+        "Length of the analysis units, metres; consecutive units of the same level are merged into sections."))
+
+
+class PathSectionOut(BaseModel):
+    """A homogeneous stretch of the path (same risk level)."""
+    index: int = Field(..., description="1 = first section from the start.")
+    from_km: float = Field(..., description="Start, km from the path start.")
+    to_km: float = Field(..., description="End, km from the path start.")
+    length_km: float = Field(..., description="Length, km.")
+    score: float = Field(..., description="Highest unit score of the section (0–1): max(density, black spot).")
+    level: int = Field(..., description="1 below 25 %, 2 from 25 %, 3 from 50 %, 4 from 75 % (ARR grid).")
+    has_data: bool = Field(..., description="False: no exception or hazard there — no data, not evidence of safety.")
+    events: int = Field(..., description="Fleet exceptions in the section.")
+    events_by_type: Dict[str, int] = Field(..., description="Exceptions per type.")
+    hazards: Dict[str, int] = Field(..., description="Validated hazards per type.")
+    black_spots: int = Field(..., description="150 m cells scoring ≥ 50 % in the section.")
+    density_score: float = Field(..., description="Highest weighted-points-per-km score of its units (0–1).")
+    hotspot_score: float = Field(..., description="Highest 150 m cell score of its units (0–1).")
+    geometry: List[Tuple[float, float]] = Field(..., description="The section's polyline `[lat, lon]`.")
+
+
+class PathHotspotOut(BaseModel):
+    """A black spot on the path."""
+    grid_cell_id: str
+    latitude: float
+    longitude: float
+    km: float = Field(..., description="Km from the path start.")
+    score: float = Field(..., description="Cell score (0–1).")
+    events: int
+    place: Optional[str] = None
+
+
+class PathHazardOut(BaseModel):
+    """A validated hazard on the path."""
+    type: str
+    code: Optional[str] = None
+    latitude: float
+    longitude: float
+    km: float = Field(..., description="Km from the path start.")
+
+
+class PathRiskOut(BaseModel):
+    """Risk of a path, section by section (ARR method)."""
+    length_km: float
+    score: float = Field(..., description="Path risk 0–1: km-weighted mean of the unit scores.")
+    level: int = Field(..., description="Level 1–4 of `score`, same grid as the sections.")
+    arr_score: float = Field(..., description="ARR route score: Σ(section level × km) / (4 × path km), 0.25–1.")
+    arr_level: int = Field(..., description="ARR route level 1–4 of `arr_score` (an all-level-1 path is level 2).")
+    events: int = Field(..., description="Fleet exceptions within the corridor.")
+    hazards: int = Field(..., description="Validated hazards within the corridor.")
+    black_spots: int = Field(..., description="150 m cells scoring ≥ 50 %.")
+    km_without_data: float = Field(..., description="Km of sections with no exception and no hazard.")
+    corridor_m: float
+    unit_m: float
+    sections: List[PathSectionOut]
+    hotspots: List[PathHotspotOut]
+    hazard_list: List[PathHazardOut]
+
+
+@router.post("/risk/path", response_model=PathRiskOut, summary="Analyse the risk along a path, section by section",
+             responses=errors(legacy(422, "At least 2 waypoints required.")))
+async def path_risk(body: PathRiskIn, db: AsyncSession = Depends(get_db)):
+    """
+    **Console (Live Map) / mobile** — the path cut into homogeneous sections, each with a risk
+    level 1–4 from the fleet exceptions (type × severity × recency) and the validated hazards in
+    the corridor, its black spots, and the path's overall level weighted by km (method of the ARR
+    road-risk analysis: app/modules/m08_historical/path_risk.py). Read-only despite the POST.
+    """
+    if not 2 <= len(body.waypoints) <= 20_000:
+        raise HTTPException(422, "At least 2 waypoints required.")
+    from app.modules.m03_maps import place_names
+    from app.modules.m08_historical import path_risk as P
+    out = await P.path_risk(db, body.waypoints, body.corridor_m, body.unit_m)
+    out["hotspots"] = await place_names.attach(db, out["hotspots"], "latitude", "longitude")
+    return out
 
 
 # ── Route preview (web "Historical Risk Analysis": Départ → Destination) ──

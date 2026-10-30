@@ -31428,6 +31428,132 @@
         "x-api-key": true
       }
     },
+    "/historical/risk/path": {
+      "post": {
+        "tags": [
+          "Historical risk"
+        ],
+        "summary": "Analyse the risk along a path, section by section",
+        "description": "**Console (Live Map) / mobile** — the path cut into homogeneous sections, each with a risk\nlevel 1–4 from the fleet exceptions (type × severity × recency) and the validated hazards in\nthe corridor, its black spots, and the path's overall level weighted by km (method of the ARR\nroad-risk analysis: app/modules/m08_historical/path_risk.py). Read-only despite the POST.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `historical:add`",
+        "operationId": "path_risk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PathRiskIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PathRiskOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks historical:add",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "historical",
+                        "action": "add"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LegacyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "legacy": {
+                    "summary": "At least 2 waypoints required.",
+                    "value": {
+                      "detail": "At least 2 waypoints required."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "historical:add",
+        "x-api-key": false
+      }
+    },
     "/historical/route-preview": {
       "get": {
         "tags": [
@@ -48513,6 +48639,99 @@
         "title": "PasswordChangeIn",
         "description": "Change the own password."
       },
+      "PathHazardOut": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          },
+          "km": {
+            "type": "number",
+            "title": "Km",
+            "description": "Km from the path start."
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "latitude",
+          "longitude",
+          "km"
+        ],
+        "title": "PathHazardOut",
+        "description": "A validated hazard on the path."
+      },
+      "PathHotspotOut": {
+        "properties": {
+          "grid_cell_id": {
+            "type": "string",
+            "title": "Grid Cell Id"
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          },
+          "km": {
+            "type": "number",
+            "title": "Km",
+            "description": "Km from the path start."
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Cell score (0–1)."
+          },
+          "events": {
+            "type": "integer",
+            "title": "Events"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          }
+        },
+        "type": "object",
+        "required": [
+          "grid_cell_id",
+          "latitude",
+          "longitude",
+          "km",
+          "score",
+          "events"
+        ],
+        "title": "PathHotspotOut",
+        "description": "A black spot on the path."
+      },
       "PathIn": {
         "properties": {
           "section_id": {
@@ -48594,6 +48813,270 @@
         "type": "object",
         "title": "PathIn",
         "description": "Path filter: one of a predefined road section, a from → to pair (driving route) or a polyline."
+      },
+      "PathRiskIn": {
+        "properties": {
+          "waypoints": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Waypoints",
+            "description": "The path polyline as `[latitude, longitude]` pairs (WGS84 degrees), 2 to 20 000 points.",
+            "examples": [
+              [
+                [
+                  4.0511,
+                  9.7679
+                ],
+                [
+                  4.062,
+                  9.735
+                ]
+              ]
+            ]
+          },
+          "corridor_m": {
+            "type": "number",
+            "maximum": 500.0,
+            "minimum": 10.0,
+            "title": "Corridor M",
+            "description": "Half-width of the corridor around the path, metres (default `HISTORICAL_ROUTE_CORRIDOR_M`).",
+            "default": 60.0
+          },
+          "unit_m": {
+            "type": "number",
+            "maximum": 10000.0,
+            "minimum": 250.0,
+            "title": "Unit M",
+            "description": "Length of the analysis units, metres; consecutive units of the same level are merged into sections.",
+            "default": 1000.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "waypoints"
+        ],
+        "title": "PathRiskIn",
+        "description": "A path to analyse section by section."
+      },
+      "PathRiskOut": {
+        "properties": {
+          "length_km": {
+            "type": "number",
+            "title": "Length Km"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Path risk 0–1: km-weighted mean of the unit scores."
+          },
+          "level": {
+            "type": "integer",
+            "title": "Level",
+            "description": "Level 1–4 of `score`, same grid as the sections."
+          },
+          "arr_score": {
+            "type": "number",
+            "title": "Arr Score",
+            "description": "ARR route score: Σ(section level × km) / (4 × path km), 0.25–1."
+          },
+          "arr_level": {
+            "type": "integer",
+            "title": "Arr Level",
+            "description": "ARR route level 1–4 of `arr_score` (an all-level-1 path is level 2)."
+          },
+          "events": {
+            "type": "integer",
+            "title": "Events",
+            "description": "Fleet exceptions within the corridor."
+          },
+          "hazards": {
+            "type": "integer",
+            "title": "Hazards",
+            "description": "Validated hazards within the corridor."
+          },
+          "black_spots": {
+            "type": "integer",
+            "title": "Black Spots",
+            "description": "150 m cells scoring ≥ 50 %."
+          },
+          "km_without_data": {
+            "type": "number",
+            "title": "Km Without Data",
+            "description": "Km of sections with no exception and no hazard."
+          },
+          "corridor_m": {
+            "type": "number",
+            "title": "Corridor M"
+          },
+          "unit_m": {
+            "type": "number",
+            "title": "Unit M"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/PathSectionOut"
+            },
+            "type": "array",
+            "title": "Sections"
+          },
+          "hotspots": {
+            "items": {
+              "$ref": "#/components/schemas/PathHotspotOut"
+            },
+            "type": "array",
+            "title": "Hotspots"
+          },
+          "hazard_list": {
+            "items": {
+              "$ref": "#/components/schemas/PathHazardOut"
+            },
+            "type": "array",
+            "title": "Hazard List"
+          }
+        },
+        "type": "object",
+        "required": [
+          "length_km",
+          "score",
+          "level",
+          "arr_score",
+          "arr_level",
+          "events",
+          "hazards",
+          "black_spots",
+          "km_without_data",
+          "corridor_m",
+          "unit_m",
+          "sections",
+          "hotspots",
+          "hazard_list"
+        ],
+        "title": "PathRiskOut",
+        "description": "Risk of a path, section by section (ARR method)."
+      },
+      "PathSectionOut": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index",
+            "description": "1 = first section from the start."
+          },
+          "from_km": {
+            "type": "number",
+            "title": "From Km",
+            "description": "Start, km from the path start."
+          },
+          "to_km": {
+            "type": "number",
+            "title": "To Km",
+            "description": "End, km from the path start."
+          },
+          "length_km": {
+            "type": "number",
+            "title": "Length Km",
+            "description": "Length, km."
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Highest unit score of the section (0–1): max(density, black spot)."
+          },
+          "level": {
+            "type": "integer",
+            "title": "Level",
+            "description": "1 below 25 %, 2 from 25 %, 3 from 50 %, 4 from 75 % (ARR grid)."
+          },
+          "has_data": {
+            "type": "boolean",
+            "title": "Has Data",
+            "description": "False: no exception or hazard there — no data, not evidence of safety."
+          },
+          "events": {
+            "type": "integer",
+            "title": "Events",
+            "description": "Fleet exceptions in the section."
+          },
+          "events_by_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Events By Type",
+            "description": "Exceptions per type."
+          },
+          "hazards": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Hazards",
+            "description": "Validated hazards per type."
+          },
+          "black_spots": {
+            "type": "integer",
+            "title": "Black Spots",
+            "description": "150 m cells scoring ≥ 50 % in the section."
+          },
+          "density_score": {
+            "type": "number",
+            "title": "Density Score",
+            "description": "Highest weighted-points-per-km score of its units (0–1)."
+          },
+          "hotspot_score": {
+            "type": "number",
+            "title": "Hotspot Score",
+            "description": "Highest 150 m cell score of its units (0–1)."
+          },
+          "geometry": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Geometry",
+            "description": "The section's polyline `[lat, lon]`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "from_km",
+          "to_km",
+          "length_km",
+          "score",
+          "level",
+          "has_data",
+          "events",
+          "events_by_type",
+          "hazards",
+          "black_spots",
+          "density_score",
+          "hotspot_score",
+          "geometry"
+        ],
+        "title": "PathSectionOut",
+        "description": "A homogeneous stretch of the path (same risk level)."
       },
       "PermissionRow": {
         "properties": {
