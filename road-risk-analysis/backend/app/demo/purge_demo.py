@@ -22,6 +22,8 @@ Demo rows are identified ONLY by these tags / prefixes (nothing else is touched)
     * ids ending "-9e5e47a7104e": jobs, detections, signalements (+ hazards
       etc. as above); historical_events.source_event_id LIKE 'seed-presentation-%'
       (the presentation risk zones); MinIO detections/<job>/…, signalements/seed-presentation/….
+  seed_community.py     (calls seed_community.purge)
+    * ids ending "-c0ffee5eed11": signalements (+ votes / passes); MinIO signalements/seed-community/….
   seed_mobile_demo.py   (calls seed_mobile_demo.clean)
     * jobs.submitted_by = 'demo-seed' (+ their detections, hazards, events),
       signalements.reported_by = 'demo-seed',
@@ -53,6 +55,7 @@ from sqlalchemy import delete, func, or_, select, text
 
 from app.demo import seed_web_test as wt   # registers every mapper
 from app.demo import seed_presentation as sp
+from app.demo import seed_community as sc
 from app.demo import seed_mobile_demo as md
 from app.demo import seed_demo_exceptions as ex
 from app.core.config import settings
@@ -106,7 +109,8 @@ async def demo_sets(db) -> dict:
     dets = await _ids(db, select(Detection.id).where(or_(
         Detection.job_id.in_(all_jobs or ["-"]), Detection.id.like(pres_like))))
     sigs = await _ids(db, select(Signalement.id).where(or_(
-        Signalement.id.like(web_like), Signalement.id.like(pres_like), Signalement.reported_by == md.TAG)))
+        Signalement.id.like(web_like), Signalement.id.like(pres_like), Signalement.id.like(f"%-{sc.SUFFIX}"),
+        Signalement.reported_by == md.TAG)))
     return {"jobs": jobs, "all_jobs": all_jobs, "dets": dets, "sigs": sigs}
 
 
@@ -172,7 +176,7 @@ def _minio_count(job_ids: list) -> int:
         n = 0
         for jid in job_ids:
             n += sum(1 for _ in client.list_objects(settings.MINIO_BUCKET_DETECTIONS, prefix=f"{jid}/", recursive=True))
-        for tag in (wt.TAG, sp.TAG, md.TAG):
+        for tag in (wt.TAG, sp.TAG, md.TAG, sc.TAG):
             n += sum(1 for _ in client.list_objects(settings.MINIO_BUCKET_SIGNALEMENTS, prefix=f"{tag}/", recursive=True))
         return n
     except Exception as exc:
@@ -235,6 +239,8 @@ async def run(yes: bool, revoke_sim: bool) -> None:
         await sp.purge(db)
         print("[mobile demo]", end=" ")
         await md.clean(db)
+        print("[community demo]", end=" ")
+        await sc.purge(db)
         n = (await db.execute(delete(HistoricalEventRecord).where(exception_filter()))).rowcount
         await db.commit()
         print(f"[demo exceptions] historical events: {n}")
