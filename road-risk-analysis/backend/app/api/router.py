@@ -228,8 +228,8 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(route_sections.router, prefix="/routes", tags=[doc.TAG_ROUTES])
     app.include_router(historical.router, prefix="/historical", tags=[doc.TAG_HISTORICAL], dependencies=[module_guard(
         "historical",
-        read_posts={"/historical/risk/route"},
-        client_routes={("POST", "/historical/risk/route"), ("GET", "/historical/risk/zone")},
+        read_posts={"/historical/risk/route", "/historical/risk/path"},
+        client_routes={("POST", "/historical/risk/route"), ("POST", "/historical/risk/path"), ("GET", "/historical/risk/zone")},
     )])
     # Exception patterns (formerly Driver behaviour): permission module key kept as stored in roles.
     app.include_router(exception_patterns.router, prefix="/exception-patterns", tags=[doc.TAG_EXCEPTION_PATTERNS],

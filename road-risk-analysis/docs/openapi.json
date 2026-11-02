@@ -31434,7 +31434,7 @@
           "Historical risk"
         ],
         "summary": "Analyse the risk along a path, section by section",
-        "description": "**Console (Live Map) / mobile** — the path cut into homogeneous sections, each with a risk\nlevel 1–4 from the fleet exceptions (type × severity × recency) and the validated hazards in\nthe corridor, its black spots, and the path's overall level weighted by km (method of the ARR\nroad-risk analysis: app/modules/m08_historical/path_risk.py). Read-only despite the POST.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `historical:add`",
+        "description": "**Console (Live Map) / mobile** — the path cut into homogeneous sections, each with a risk\nlevel 1–4 from the fleet exceptions (type × severity × recency) and the validated hazards in\nthe corridor, its black spots, and the path's overall level weighted by km (method of the ARR\nroad-risk analysis: app/modules/m08_historical/path_risk.py). Read-only despite the POST.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`) **or** API key (`X-API-Key`).  \n**Permission:** `historical:view`",
         "operationId": "path_risk",
         "requestBody": {
           "content": {
@@ -31458,7 +31458,7 @@
             }
           },
           "401": {
-            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "description": "Not authenticated — `invalid_api_key`, `not_authenticated`, `session_expired`",
             "content": {
               "application/json": {
                 "schema": {
@@ -31482,6 +31482,15 @@
                         "message": "Your session has expired. Please sign in again."
                       }
                     }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
                   }
                 }
               }
@@ -31496,22 +31505,13 @@
                 },
                 "examples": {
                   "forbidden": {
-                    "summary": "forbidden — user lacks historical:add",
+                    "summary": "forbidden — user lacks historical:view",
                     "value": {
                       "detail": {
                         "code": "forbidden",
                         "message": "You do not have permission for this action.",
                         "module": "historical",
-                        "action": "add"
-                      }
-                    }
-                  },
-                  "forbidden_2": {
-                    "summary": "forbidden — API key not allowed on this endpoint",
-                    "value": {
-                      "detail": {
-                        "code": "forbidden",
-                        "message": "This API key is not allowed to call this endpoint."
+                        "action": "view"
                       }
                     }
                   }
@@ -31548,10 +31548,13 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
           }
         ],
-        "x-permission": "historical:add",
-        "x-api-key": false
+        "x-permission": "historical:view",
+        "x-api-key": true
       }
     },
     "/historical/route-preview": {

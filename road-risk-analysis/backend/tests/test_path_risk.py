@@ -146,3 +146,11 @@ async def test_path_endpoint_combines_exceptions_and_hazards():
         assert (await c.post("/historical/risk/path", json={"waypoints": [PATH[0]]})).status_code == 422
     settings_service.clear_cache()
     await engine.dispose()
+
+
+def test_path_risk_is_a_read_for_permissions():
+    """POST /historical/risk/path only reads: a read-only account (historical:view) may call it, and the mobile app's key too."""
+    from app.main import app
+    app.openapi_schema = None
+    op = app.openapi()["paths"]["/historical/risk/path"]["post"]
+    assert op["x-permission"] == "historical:view" and op["x-api-key"] is True

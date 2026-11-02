@@ -60,11 +60,18 @@ async def _load_roles(db: AsyncSession, role_ids: list[str]) -> list[Role]:
 
 async def _check_unique(db: AsyncSession, email: str | None, username: str | None, exclude: str | None = None):
     if email:
-        q = select(User.id).where(func.lower(User.email) == email.lower())
+        q = (select(User.id, User.email, User.full_name, User.account_type, User.created_at)
+             .where(func.lower(User.email) == email.lower()))
         if exclude:
             q = q.where(User.id != exclude)
-        if (await db.execute(q)).first():
-            raise api_error(409, "email_taken", "A user with this e-mail already exists.")
+        taken = (await db.execute(q.limit(1))).first()
+        if taken is not None:
+            # Say which account holds it (often a mobile-app sign-up, or a creation that went through
+            # although the console showed an error) so the administrator can find it in the list.
+            raise api_error(409, "email_taken", "A user with this e-mail already exists.",
+                            user_id=taken.id, email=taken.email, full_name=taken.full_name,
+                            account_type=getattr(taken.account_type, "value", taken.account_type),
+                            created_at=taken.created_at.isoformat() if taken.created_at else None)
     if username:
         q = select(User.id).where(func.lower(User.username) == username.lower())
         if exclude:
