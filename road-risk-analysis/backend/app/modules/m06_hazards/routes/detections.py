@@ -44,6 +44,8 @@ SORTS = {
     "confidence":  Detection.confidence,
     "verifier_score": Detection.verifier_score,
     "type":        Detection.type,
+    # Decision time (validated / corrected / rejected lists); automatic decisions without one use the upload time.
+    "reviewed_at": func.coalesce(Detection.reviewed_at, Detection.created_at),
 }
 # captured_at is the OSD timestamp; rows without one fall back to upload time.
 _WHEN = func.coalesce(Detection.captured_at, Detection.created_at)
@@ -94,7 +96,8 @@ class DetectionFilters:
         search:          Optional[str] = Query(None, description="Detection id prefix, or text contained in the place (street, quartier, arrondissement, town, location name) or raw OSD GPS text."),
         ai_decision:     Optional[str] = Query(None, description="Comma list of AI decisions: `auto_accept`, `auto_reject`, `review` (see *AI models*).", examples=["auto_accept,auto_reject"]),
         audit_sample:    Optional[bool] = Query(None, description="`true` = only automatic decisions drawn for a human audit (*AI decisions to audit*); `false` = exclude them."),
-        sort:            str = Query("-created_at", description="Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`.", examples=["-confidence"]),
+        reviewer:        Optional[str] = Query(None, description="Reviewer (who decided) contains this text (case-insensitive)."),
+        sort:            str = Query("-created_at", description="Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`, `reviewed_at` (decision time).", examples=["-confidence"]),
         skip:            int = Query(0, ge=0, description="Number of items to skip (offset)."),
         limit:           int = Query(50, ge=1, le=MAX_LIMIT, description=f"Page size (max {MAX_LIMIT})."),
     ):
@@ -118,6 +121,7 @@ class DetectionFilters:
         if self.ai_decision:     q = q.where(Detection.ai_decision.in_([v.strip() for v in self.ai_decision.split(",") if v.strip()]))
         if self.audit_sample is not None:
             q = q.where(Detection.audit_sample.is_(True) if self.audit_sample else Detection.audit_sample.isnot(True))
+        if self.reviewer:        q = q.where(Detection.reviewed_by.ilike(f"%{self.reviewer.strip()}%"))
         if self.min_confidence is not None: q = q.where(Detection.confidence >= self.min_confidence)
         if self.max_confidence is not None: q = q.where(Detection.confidence <= self.max_confidence)
         if self.search:

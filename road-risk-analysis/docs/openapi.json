@@ -14534,19 +14534,37 @@
             "description": "`true` = only automatic decisions drawn for a human audit (*AI decisions to audit*); `false` = exclude them."
           },
           {
+            "name": "reviewer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Reviewer (who decided) contains this text (case-insensitive).",
+              "title": "Reviewer"
+            },
+            "description": "Reviewer (who decided) contains this text (case-insensitive)."
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string",
-              "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`.",
+              "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`, `reviewed_at` (decision time).",
               "examples": [
                 "-confidence"
               ],
               "default": "-created_at",
               "title": "Sort"
             },
-            "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`."
+            "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`, `reviewed_at` (decision time)."
           },
           {
             "name": "skip",
@@ -14691,6 +14709,7 @@
                           "captured_at",
                           "confidence",
                           "created_at",
+                          "reviewed_at",
                           "type",
                           "verifier_score"
                         ]
@@ -15066,19 +15085,37 @@
             "description": "`true` = only automatic decisions drawn for a human audit (*AI decisions to audit*); `false` = exclude them."
           },
           {
+            "name": "reviewer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Reviewer (who decided) contains this text (case-insensitive).",
+              "title": "Reviewer"
+            },
+            "description": "Reviewer (who decided) contains this text (case-insensitive)."
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string",
-              "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`.",
+              "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`, `reviewed_at` (decision time).",
               "examples": [
                 "-confidence"
               ],
               "default": "-created_at",
               "title": "Sort"
             },
-            "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`."
+            "description": "Sort field, `-` prefix = descending: `created_at`, `captured_at`, `confidence`, `verifier_score`, `type`, `reviewed_at` (decision time)."
           },
           {
             "name": "skip",
@@ -15223,6 +15260,7 @@
                           "captured_at",
                           "confidence",
                           "created_at",
+                          "reviewed_at",
                           "type",
                           "verifier_score"
                         ]
