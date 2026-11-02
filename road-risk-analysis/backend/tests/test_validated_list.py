@@ -26,3 +26,19 @@ def test_queue_documents_the_new_options():
     app.openapi_schema = None
     params = {p["name"]: p for p in app.openapi()["paths"]["/detections/queue"]["get"]["parameters"]}
     assert "reviewer" in params and "reviewed_at" in params["sort"]["description"]
+
+
+async def test_decisions_lock_the_detection_row():
+    """Two validators deciding the same detection at once: the row lock serialises them (Postgres FOR UPDATE)."""
+    from app.modules.m06_hazards.routes.detections import _get
+    calls = []
+
+    class FakeDb:
+        async def get(self, model, ident, **kw):
+            calls.append(kw)
+            return object()
+
+    await _get(FakeDb(), "x", lock=True)
+    await _get(FakeDb(), "x")
+    assert calls[0] == {"with_for_update": True, "populate_existing": True}
+    assert calls[1] == {"with_for_update": None, "populate_existing": False}

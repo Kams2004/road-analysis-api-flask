@@ -175,8 +175,11 @@ async def attach_cluster_refs(db: AsyncSession, rows: list, items: list) -> None
                                         status=h.status, confirmed=h.status in PUBLIC_STATUSES)
 
 
-async def _get(db: AsyncSession, detection_id: str) -> Detection:
-    det = await db.get(Detection, detection_id)
+async def _get(db: AsyncSession, detection_id: str, lock: bool = False) -> Detection:
+    """`lock`: decisions take the row lock (SELECT … FOR UPDATE) until commit, so two validators
+    deciding the same detection at the same moment are serialised — the second one then sees the
+    first decision and gets 409 invalid_transition instead of silently overwriting it."""
+    det = await db.get(Detection, detection_id, with_for_update=lock or None, populate_existing=lock)
     if not det:
         raise HTTPException(404, "Detection not found")
     return det
@@ -709,7 +712,7 @@ async def accept_detection(detection_id: DetectionId, body: AcceptIn, request: R
     hazard of its type within the clustering radius or opens a new one, a history row and the audit
     entry `detection.accept` are written.
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     await wf.accept(db, det, wf.user_actor(principal, request), label=body.label,
                     severity_score=body.severity_score, note=body.note, bbox=body.bbox)
     return await _commit_detail(db, det)
@@ -728,7 +731,7 @@ async def correct_detection(detection_id: DetectionId, body: CorrectIn, request:
     hazard attach (as for accept), history row and audit entry `detection.correct` with the previous
     and new class.
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     await wf.correct(db, det, wf.user_actor(principal, request), type=body.type, subtype=body.subtype,
                      label=body.label, severity_score=body.severity_score, note=body.note, bbox=body.bbox)
     return await _commit_detail(db, det)
@@ -747,7 +750,7 @@ async def reject_detection(detection_id: DetectionId, body: RejectIn, request: R
     Side effects: history row and audit entry `detection.reject`; the detection joins the rejected
     dataset (`GET /detections/rejected`).
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     await wf.reject(db, det, wf.user_actor(principal, request), reason_code=body.reason_code, note=body.note)
     return await _commit_detail(db, det)
 
@@ -763,7 +766,7 @@ async def reopen_detection(detection_id: DetectionId, body: ReopenIn, request: R
     when empty). Requires the *delete* right of validations. Audited as `detection.reopen` with the
     mandatory `reason`.
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     await wf.reopen(db, det, wf.user_actor(principal, request), reason=body.reason)
     return await _commit_detail(db, det)
 
@@ -787,7 +790,7 @@ async def fix_location(detection_id: DetectionId, body: LocationFixIn, request: 
     later accept then gives `corrected` (except for `accept_proposed`). Audited as
     `detection.location_fix`.
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     await wf.fix_location(db, det, wf.user_actor(principal, request), method=body.method,
                           latitude=body.latitude, longitude=body.longitude, track_point_id=body.track_point_id,
                           raw_gps_text=body.raw_gps_text, note=body.note)
@@ -849,7 +852,7 @@ async def correct_location(
     `confirmed` (`location_pending`/`pending` → `pending`). Same rules and audit as the new endpoint;
     answers the detection without history.
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     await wf.fix_location(db, det, wf.user_actor(principal, request, body.reviewed_by),
                           method="ocr_text", raw_gps_text=body.raw_gps_text)
     await db.commit()
@@ -882,7 +885,7 @@ async def review_detection(
     for older clients. Same transitions, history and audit as the new endpoints; answers the detection
     without history.
     """
-    det = await _get(db, detection_id)
+    det = await _get(db, detection_id, lock=True)
     actor = wf.user_actor(principal, request, body.reviewed_by)
 
     if body.status == ReviewStatus.validated:
