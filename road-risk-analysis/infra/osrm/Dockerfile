@@ -3,7 +3,11 @@
 # compiles it, then starts osrm-routed. Subsequent restarts reuse the
 # already-compiled data and start immediately. See docker-entrypoint.sh and
 # osrm/README.md.
-FROM ghcr.io/project-osrm/osrm-backend:latest
+# Pinned: the compiled dataset (osrm_data volume) only loads with the OSRM
+# version that prepared it — an unpinned `latest` upgraded to 26.11 on a
+# rebuild and osrm-routed refused the 26.10 data (routing down). To upgrade,
+# change the tag: the entrypoint sees the new version and recompiles once.
+FROM ghcr.io/project-osrm/osrm-backend:v26.10.0-debian
 
 # The entrypoint downloads the extract with wget. Recent upstream images are
 # Debian-based and ship neither wget nor curl (older ones were Alpine with

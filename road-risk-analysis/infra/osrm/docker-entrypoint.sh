@@ -21,6 +21,21 @@ DATASET="${DATA_DIR}/${REGION}-latest.osrm"
 # graph), so it's the right marker for "the whole pipeline finished", not
 # just "extract finished" (which some earlier sidecar file would only prove).
 READY_MARKER="${DATASET}.mldgr"
+# The compiled files only load with the OSRM version that wrote them: remember
+# it, and recompile (reusing the downloaded extract) when the image changes.
+VERSION_FILE="${DATASET}.version"
+OSRM_VERSION="$(osrm-routed --version 2>/dev/null | head -n 1 || true)"
+
+if [ -f "${READY_MARKER}" ] && [ -n "${OSRM_VERSION}" ] \
+        && [ "$(cat "${VERSION_FILE}" 2>/dev/null || echo unknown)" != "${OSRM_VERSION}" ]; then
+    if [ -f "${VERSION_FILE}" ]; then
+        echo "[osrm-entrypoint] Dataset prepared by OSRM $(cat "${VERSION_FILE}"), image is ${OSRM_VERSION} — recompiling."
+        rm -f "${READY_MARKER}"
+    else
+        # Dataset from before the version stamp: assume it matches; osrm-routed says so if not.
+        echo "${OSRM_VERSION}" > "${VERSION_FILE}"
+    fi
+fi
 
 if [ ! -f "${READY_MARKER}" ]; then
     echo "[osrm-entrypoint] No compiled dataset at ${READY_MARKER} — preparing one now."
@@ -43,6 +58,7 @@ if [ ! -f "${READY_MARKER}" ]; then
     echo "[osrm-entrypoint] Customizing"
     osrm-customize "${DATASET}"
 
+    [ -n "${OSRM_VERSION}" ] && echo "${OSRM_VERSION}" > "${VERSION_FILE}"
     echo "[osrm-entrypoint] Dataset ready: ${DATASET}"
 else
     echo "[osrm-entrypoint] Found existing compiled dataset (${READY_MARKER}) — skipping download/preparation."
