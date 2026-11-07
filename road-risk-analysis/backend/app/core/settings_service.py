@@ -198,6 +198,15 @@ class AiValidationSettings(BaseModel):
     # Dashcam text overlay: pothole / sign / speed-bump boxes whose centre lies in a text field of
     # the job's OSD layout (date, GPS, plate, company …) are ignored — the overlay is not a road object.
     ignore_osd_text_boxes:        bool  = True
+    # Cabin mask (app.modules.m05_ai_detection.cabin_mask): the recording vehicle's own parts —
+    # dashboard, bonnet, wiper, ornaments on the windscreen — found per video by comparing frames
+    # spread over it; a box lying at least `cabin_mask_min_overlap` on them is ignored (all types).
+    ignore_cabin_boxes:           bool  = True
+    cabin_mask_frames:            int   = Field(40, ge=12, le=200)
+    cabin_mask_min_overlap:       float = Field(0.5, ge=0.1, le=1)
+    # Pothole / speed-bump boxes standing on another vehicle seen in the same frame (lorry ahead,
+    # overtaking, traffic) are ignored — needs the vehicles model on that frame.
+    ignore_boxes_on_vehicles:     bool  = True
 
 
 _FRAME_SKIP_SOURCES = ("upload", "google_drive", "onedrive", "sftp", "stream")

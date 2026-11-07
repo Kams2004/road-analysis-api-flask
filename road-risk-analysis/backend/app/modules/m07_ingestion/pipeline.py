@@ -107,6 +107,7 @@ Job lifecycle (Module 7, app.modules.m07_ingestion.job_service):
   - metrics (fps, duration, avg confidence, per-model counts) are stored on
     the job; the source media is deleted only once the job is `done`.
 """
+import asyncio
 import cv2
 import random
 import time
@@ -129,7 +130,7 @@ from app.core.config import settings
 from app.modules.m07_ingestion.models.job import Job, JobStatus
 from app.modules.m06_hazards.models.detection import Detection, ReviewStatus
 from app.modules.m07_ingestion.models.job_track_point import JobTrackPoint
-from app.modules.m05_ai_detection import ai_validation, model_registry, static_check
+from app.modules.m05_ai_detection import ai_validation, cabin_mask, model_registry, static_check
 from app.modules.m06_hazards import detection_workflow as wf, hazard_service, object_position, observations, training_data
 from app.modules.m07_ingestion import job_service
 from app.modules.m06_hazards.clustering.zones import haversine_m
@@ -570,6 +571,8 @@ class _JobContext:
         self.clean_frames: dict[int, Optional[str]] = {}    # frame number → clean frame URL
         self.osd_reader: Optional[OsdReader] = None
         self.neighbours: Optional["_NeighbourFrames"] = None
+        self.cabin: Optional[cabin_mask.CabinMask] = None     # the recording vehicle's own parts
+        self.frame_vehicles: tuple[int, list] = (-1, [])      # (frame, vehicle boxes) of the last vehicles run
 
     def read_osd(self, frame: np.ndarray, frame_num: int, voter: GpsVoter) -> OSDData:
         """OSD of a processed frame (job reader, neighbour frames for unreadable overlays)."""
@@ -757,6 +760,9 @@ class _Stats:
         self.vehicle_verdicts: dict[str, int] = {}     # parked-vehicle tracks per verdict (stored or not)
         self.vehicle_masked = 0                         # vehicle boxes ignored by the masks
         self.osd_text_masked: dict[str, int] = {}       # pothole / sign / bump boxes on the dashcam text
+        self.cabin_masked: dict[str, int] = {}          # boxes on the recording vehicle (dashboard, ornaments…)
+        self.on_vehicle: dict[str, int] = {}            # pothole / bump boxes on another vehicle
+        self.cabin_coverage: Optional[float] = None     # share of the frame masked (None = no mask)
 
     def verdict(self, verdict: str) -> None:
         self.vehicle_verdicts[verdict] = self.vehicle_verdicts.get(verdict, 0) + 1
@@ -766,6 +772,12 @@ class _Stats:
         out: dict = {"duplicates_skipped": self.duplicates_skipped} if self.duplicates_skipped else {}
         if self.osd_text_masked:
             out.update(boxes_on_osd_text=dict(self.osd_text_masked))
+        if self.cabin_coverage is not None:
+            out.update(cabin_mask_coverage=self.cabin_coverage)
+        if self.cabin_masked:
+            out.update(boxes_on_cabin=dict(self.cabin_masked))
+        if self.on_vehicle:
+            out.update(boxes_on_vehicles=dict(self.on_vehicle))
         if self.vehicle_verdicts or self.vehicle_masked:
             out.update(vehicle_verdicts=dict(self.vehicle_verdicts), vehicle_boxes_masked=self.vehicle_masked)
         return out
@@ -845,6 +857,13 @@ async def process_source(
         ctx.neighbours = _NeighbourFrames(source_path, fps, total)
     track: list = []
     stats = _Stats()
+    if ai.ignore_cabin_boxes and total > 1:
+        frames = await asyncio.to_thread(cabin_mask.sample_frames, source_path, total, ai.cabin_mask_frames)
+        ctx.cabin = cabin_mask.build(frames)
+        del frames
+        stats.cabin_coverage = ctx.cabin.coverage if ctx.cabin is not None else None
+        logger.info(f"[Job {job.id}] Cabin mask: "
+                    + (f"{ctx.cabin.coverage:.1%} of the frame" if ctx.cabin else "none (too few frames or vehicle hardly moving)"))
     logger.info(f"[Job {job.id}] Video opened — {total} frames @ {fps:.1f}fps, sampling {skips}")
 
     geo_seen: dict = {key: [] for key in _DETECTORS}
@@ -1170,6 +1189,11 @@ def _on_osd_text(ctx: "_JobContext", box, w: int, h: int) -> bool:
     return any(r.box[0] <= cx <= r.box[2] and r.box[1] <= cy <= r.box[3] for r in profile.rois)
 
 
+def _on_cabin(ctx: "_JobContext", box, w: int, h: int) -> bool:
+    """Box lying on the recording vehicle itself (cabin mask of the video)."""
+    return ctx.cabin is not None and ctx.cabin.covers(box, w, h, ctx.ai.cabin_mask_min_overlap)
+
+
 def _observe_vehicles(ctx: _JobContext, tracker: static_check.Tracker, results, frame: np.ndarray, frame_num: int,
                       osd: OSDData, step: int, stats: _Stats) -> None:
     """Feed the vehicle boxes of a frame to the vehicle tracker (masks applied)."""
@@ -1178,6 +1202,7 @@ def _observe_vehicles(ctx: _JobContext, tracker: static_check.Tracker, results, 
     t = ctx.video_time(frame_num)
     t = float(frame_num) if t is None else t
     items = []
+    seen: list = []
     for box in results[0].boxes:
         x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
         conf = round(box.conf[0].item(), 4)
@@ -1185,15 +1210,18 @@ def _observe_vehicles(ctx: _JobContext, tracker: static_check.Tracker, results, 
         if conf < ctx.pv.detector_confidence or cls not in ctx.pv.vehicle_classes:
             continue
         nbox = pv_geo.normalise_box((x1, y1, x2, y2), w, h)
-        if pv_geo.is_masked(nbox, ctx.pv.masks_for(getattr(osd, "layout", None)), ctx.pv.hood_mask_bottom_ratio):
+        if pv_geo.is_masked(nbox, ctx.pv.masks_for(getattr(osd, "layout", None)), ctx.pv.hood_mask_bottom_ratio) \
+                or _on_cabin(ctx, (x1, y1, x2, y2), w, h):
             stats.vehicle_masked += 1
             continue
+        seen.append((x1, y1, x2, y2))
         ctx.horizon.add(nbox, conf, cls)
         sighting = pv.VehicleSighting(frame_num, (x1, y1, x2, y2), conf, osd.latitude, osd.longitude,
                                       t_s=t, cls=cls, speed_kmh=osd.speed_kmh, frame_w=w, frame_h=h,
                                       timestamp=osd.timestamp)
         items.append((sighting, "vehicle",
                       lambda f=frame, n=frame_num, b=(x1, y1, x2, y2), c=conf, o=osd: _Best(f.copy(), n, b, c, o)))
+    ctx.frame_vehicles = (frame_num, seen)  # pothole / bump boxes on them are ignored (same frame)
     tracker.observe_frame(items, step)      # global assignment of the frame's boxes
 
 
@@ -1261,7 +1289,8 @@ async def _frame_loop(db, job: Job, cap, ctx: _JobContext, voter, enabled: list,
             if len(track) >= TRACK_BATCH:
                 await _flush_track(db, track)
 
-        for key in _DETECTORS:
+        # vehicles first: pothole / bump boxes standing on a vehicle of the same frame are ignored
+        for key in sorted(_DETECTORS, key=lambda k: k != pv.MODEL_KEY):
             if key not in active or key not in _models:
                 continue
             step = skips.get(key, 1)
@@ -1283,6 +1312,13 @@ async def _frame_loop(db, job: Job, cap, ctx: _JobContext, voter, enabled: list,
                 x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
                 if _on_osd_text(ctx, (x1, y1, x2, y2), fw, fh):        # the dashcam's own text, not an object
                     stats.osd_text_masked[key] = stats.osd_text_masked.get(key, 0) + 1
+                    continue
+                if _on_cabin(ctx, (x1, y1, x2, y2), fw, fh):            # dashboard, ornament, bonnet…
+                    stats.cabin_masked[key] = stats.cabin_masked.get(key, 0) + 1
+                    continue
+                if key in ("pothole", "speedbump") and ctx.ai.ignore_boxes_on_vehicles \
+                        and ctx.frame_vehicles[0] == frame_num and cabin_mask.on_vehicle((x1, y1, x2, y2), ctx.frame_vehicles[1]):
+                    stats.on_vehicle[key] = stats.on_vehicle.get(key, 0) + 1
                     continue
                 conf = round(box.conf[0].item(), 4)
                 label = str(names[int(box.cls[0].item())]) if key == "signs" else key
