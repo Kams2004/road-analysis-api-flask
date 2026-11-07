@@ -227,7 +227,15 @@ class Client:
                 "description": f"VIASafe {det_type} frames: correct the boxes (pre-annotations = the platform's "
                                "current label), Submit (empty = no object), Skip when you cannot judge.",
                 "show_collab_predictions": True, "model_version": MODEL_VERSION})
-        return proj
+        return self.ensure_labels(proj, classes)
+
+    def ensure_labels(self, proj: dict, classes: list[str]) -> dict:
+        """Add the classes missing from an existing project's labels (a new review class such as
+        degraded_road); labels are only ever added, so existing annotations stay valid."""
+        cfg = proj.get("label_config") or ""
+        if all(f'value="{c}"' in cfg for c in classes):
+            return proj
+        return self.call("PATCH", f"/api/projects/{proj['id']}", {"label_config": label_config(classes)}) or proj
 
     def task_ids_by_frame(self, project_id: int) -> dict[str, int]:
         out, page = {}, 1
@@ -333,6 +341,7 @@ async def fetch(db: AsyncSession, det_type: str, reviewer: str) -> dict:
         raise LabelStudioError(f"No Label Studio project for {det_type} yet — send the frames first.")
     pid = int(proj["id"])
     classes = card_info(det_type)[0]
+    proj = await asyncio.to_thread(client.ensure_labels, proj, classes)
     exported = await asyncio.to_thread(client.annotated_tasks, pid)
 
     rows = {r.frame_key: r for r in (await db.execute(select(LabelStudioTask).where(

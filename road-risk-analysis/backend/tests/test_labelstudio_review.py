@@ -66,3 +66,33 @@ def test_task_carries_frame_key_and_current_boxes_as_prediction():
     assert "rejected (shadow) by system" in t["data"]["info"]
     r = t["predictions"][0]["result"][0]
     assert r["value"]["rectanglelabels"] == ["pothole"] and r["original_width"] == 720
+
+
+def test_degraded_road_is_an_extra_pothole_class_after_the_card_classes():
+    from app.modules.m06_hazards.training_data import layout
+    assert layout.detector_classes("pothole") == ["pothole", "degraded_road"]
+    assert layout.detector_classes("pothole", ["pothole"]) == ["pothole", "degraded_road"]   # v1 card: ids kept
+    assert layout.detector_classes("pothole", ["pothole", "degraded_road"]) == ["pothole", "degraded_road"]
+    assert layout.detector_classes("speed_bump") == ["speed_bump"]
+    boxes = ls.ls_result_boxes([{"type": "rectanglelabels", "value": {"x": 10, "y": 60, "width": 30, "height": 20,
+                                                                      "rectanglelabels": ["degraded_road"]}}])
+    assert td_export.clean_review_boxes(boxes, layout.detector_classes("pothole"))[0]["class_index"] == 1
+
+
+def test_ensure_labels_adds_missing_classes_only():
+    calls = []
+
+    class C(ls.Client):
+        def __init__(self):
+            pass
+
+        def call(self, method, path, body=None, timeout=120):
+            calls.append((method, path, body))
+            return {"id": 1, "label_config": body["label_config"]}
+
+    proj = {"id": 1, "label_config": ls.label_config(["pothole"])}
+    out = C().ensure_labels(proj, ["pothole", "degraded_road"])
+    assert calls and calls[0][:2] == ("PATCH", "/api/projects/1") and 'value="degraded_road"' in out["label_config"]
+    calls.clear()
+    C().ensure_labels(out, ["pothole", "degraded_road"])
+    assert calls == []                                   # nothing missing: no call

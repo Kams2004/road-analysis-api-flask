@@ -61,6 +61,12 @@ DEFAULT_DETECTOR_CLASSES: dict[str, list[str]] = {
     "parked_vehicle": ["car", "motorcycle", "bus", "truck"],
 }
 SIGN_REJECT_CLASS = "not_a_sign"
+# Classes reviewers may already label although the installed detector does not output them yet —
+# appended AFTER the card's classes, so every existing label keeps its class id. `degraded_road`:
+# cracked / crumbling / ravelled asphalt that is not a hole (the pothole detector v2 learns both).
+EXTRA_REVIEW_CLASSES: dict[str, list[str]] = {
+    "pothole": ["degraded_road"],
+}
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
 
@@ -96,10 +102,10 @@ def group_key(key: str) -> str:
 # ── classes ──────────────────────────────────────────────────────────────────
 
 def detector_classes(det_type: str, card_classes: Optional[Sequence[str]] = None) -> list[str]:
-    """Class list (index = YOLO class id) of a type's detector dataset."""
-    if card_classes:
-        return [str(c) for c in card_classes]
-    return list(DEFAULT_DETECTOR_CLASSES.get(det_type, [det_type]))
+    """Class list (index = YOLO class id) of a type's detector dataset: the detector card's
+    classes (else the defaults), then the extra review classes not already in it."""
+    base = [str(c) for c in card_classes] if card_classes else list(DEFAULT_DETECTOR_CLASSES.get(det_type, [det_type]))
+    return base + [c for c in EXTRA_REVIEW_CLASSES.get(det_type, []) if c not in base]
 
 
 def detector_class(det_type: str, subtype: Optional[str], ai_details: Optional[dict],
