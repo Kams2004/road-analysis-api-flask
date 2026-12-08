@@ -99,6 +99,9 @@ async def submit_job(
                                                        "`besafe` or a configured one) or `none` (no OCR)."),
     force: bool = Query(False, description="Process the file even when the same content (SHA-256) was already "
                                            "processed or is queued (`409 duplicate_video` otherwise)."),
+    road: Optional[bool] = Query(None, description="Road analysis of the journey (bends, series of bends, bridge "
+                                                    "right after a bend, pictures — ARR module): `true` / `false`; "
+                                                    "omitted = settings `road_analysis.enabled_by_default`."),
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
@@ -136,7 +139,8 @@ async def submit_job(
     previous = await _refuse_duplicate(db, request, principal, fp, file.filename, force,
                                        discard=lambda: tmp_path.unlink(missing_ok=True))
     return await _create_upload_job(db, request, principal, tmp_path=tmp_path, filename=file.filename, fp=fp,
-                                    enabled=enabled, frame_skip=frame_skip, layout=layout, previous=previous)
+                                    enabled=enabled, frame_skip=frame_skip, layout=layout, previous=previous,
+                                    road=road)
 
 
 async def _refuse_duplicate(db: AsyncSession, request: Request, principal: Principal, fp: str,
@@ -157,7 +161,7 @@ async def _refuse_duplicate(db: AsyncSession, request: Request, principal: Princ
 
 async def _create_upload_job(db: AsyncSession, request: Request, principal: Principal, *, tmp_path: Path,
                              filename: Optional[str], fp: str, enabled, frame_skip: Optional[int],
-                             layout: Optional[str], previous) -> Job:
+                             layout: Optional[str], previous, road: Optional[bool] = None) -> Job:
     actor = _actor(principal)
     job = await job_service.new_job(
         db, filename=filename, source_type=SourceType.upload.value, enabled=enabled,
@@ -166,6 +170,8 @@ async def _create_upload_job(db: AsyncSession, request: Request, principal: Prin
     )
     job.content_fingerprint = fp
     job.osd_layout_requested = layout
+    from app.modules.m15_road_risk import road_service
+    await road_service.set_choice(db, job.id, road)
     audit.record(db, request, "job.create", principal=principal, object_type="job", object_id=job.id,
                  details={"filename": filename, "models": enabled, "frame_skip": job.frame_skip,
                           **({"osd_layout": layout} if layout else {}),
@@ -269,6 +275,7 @@ async def complete_upload(
     frame_skip: Optional[int] = Query(None, ge=1, le=60, description="As `POST /jobs/`."),
     osd_layout: Optional[str] = Query(None, description="As `POST /jobs/`."),
     force: bool = Query(False, description="As `POST /jobs/`."),
+    road: Optional[bool] = Query(None, description="As `POST /jobs/`."),
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
@@ -303,7 +310,8 @@ async def complete_upload(
     except chunked_upload.UploadError as exc:
         raise _upload_error(exc)
     return await _create_upload_job(db, request, principal, tmp_path=tmp_path, filename=up.filename, fp=fp,
-                                    enabled=enabled, frame_skip=frame_skip, layout=layout, previous=previous)
+                                    enabled=enabled, frame_skip=frame_skip, layout=layout, previous=previous,
+                                    road=road)
 
 
 @router.post("/uploads/{upload_id}/abort/", status_code=204, summary="Abandon a chunked upload",

@@ -326,6 +326,11 @@ _CREATE_INDEX = re.compile(r"^\s*CREATE (?:UNIQUE )?INDEX IF NOT EXISTS\s+(\w+)\
 
 # ── Load: the filters of the busiest list / map queries (per job, newest first,
 # map bounding boxes) — app/core/spatial.py, Module 6 lists, Module 11 maps ──
+# ── Road risk assessment (ARR, Module 15): the analyst's segments, the route's road for the overview map
+ARR_COLUMNS = [
+    "ALTER TABLE arr_analyses ADD COLUMN IF NOT EXISTS segments JSON",
+    "ALTER TABLE arr_routes ADD COLUMN IF NOT EXISTS geometry JSON",
+]
 SCALE_INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_detections_job_id ON detections (job_id)",
     "CREATE INDEX IF NOT EXISTS ix_detections_created_at ON detections (created_at)",
@@ -427,7 +432,8 @@ async def run(engine: AsyncEngine) -> None:
                      + ADDRESS_COLUMNS + CLUSTER_ZONE_COLUMNS + CLOUD_IMPORT_COLUMNS
                      + TRAINING_DATA_COLUMNS + SFTP_COLUMNS + EVENT_FEED_COLUMNS + REJECTION_KIND_COLUMNS
                      + HAZARD_CLUSTER_STATEMENTS + OBJECT_POSITION_STATEMENTS
-                     + DRIVER_BEHAVIOUR_STATEMENTS + SCALE_INDEX_STATEMENTS + COLLISION_CONTEXT_STATEMENTS):
+                     + DRIVER_BEHAVIOUR_STATEMENTS + SCALE_INDEX_STATEMENTS + COLLISION_CONTEXT_STATEMENTS
+                     + ARR_COLUMNS):
             m = _ADD_COLUMN.match(stmt)
             if m and (m.group(1).lower(), m.group(2).lower()) in existing:
                 skipped += 1

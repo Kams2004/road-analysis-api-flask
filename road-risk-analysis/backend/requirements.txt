@@ -37,3 +37,6 @@ paramiko==4.0.0
 
 # PDF reports (Module 14 — own Dockerfile layer)
 reportlab==4.4.4
+# Road risk assessment (ARR): OpenStreetMap extract, editable road-book
+osmium==4.0.2
+openpyxl==3.1.5

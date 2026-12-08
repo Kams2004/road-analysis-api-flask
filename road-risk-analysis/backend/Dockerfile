@@ -37,6 +37,10 @@ RUN pip install --no-cache-dir --timeout=600 --retries=10 "reportlab==4.4.4"
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# Road risk analysis (ARR, Module 15): OpenStreetMap extract (pyosmium) and the data-sheet export
+# (openpyxl) — own small layer so the ML layers above stay cached.
+RUN pip install --no-cache-dir --timeout=600 --retries=10 "osmium==4.0.2" "openpyxl==3.1.5"
+
 # PaddleOCR downloads its models on first use into /root/.paddleocr: the server stack keeps that
 # folder in a volume (ocr_models), so they are fetched once, not at every redeploy. (Initialising
 # PaddleOCR during `docker build` segfaults — zlib clash inside the build environment.)

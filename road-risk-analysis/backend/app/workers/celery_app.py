@@ -49,6 +49,7 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1, # one task at a time per worker (video jobs are heavy)
     task_routes={
         "app.workers.celery_app.process_video": {"queue": "processing"},
+        "app.workers.celery_app.road_analysis": {"queue": "processing"},
         # Same queue as process_video — the existing `worker` container
         # (celery -A app.workers.celery_app worker -Q processing) already
         # consumes it, no separate worker needed for this task.
@@ -238,3 +239,4 @@ from app.workers import import_tasks  # noqa: E402,F401 — cloud imports (input
 from app.workers import training_tasks  # noqa: E402,F401 — live training dataset
 from app.workers import event_feed_tasks  # noqa: E402,F401 — daily event files (historical / behaviour)
 from app.workers import collision_tasks  # noqa: E402,F401 — collision-prevention context map
+from app.workers import road_tasks  # noqa: E402,F401 — road analysis of past videos (ARR)

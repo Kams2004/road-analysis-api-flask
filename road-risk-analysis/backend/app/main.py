@@ -51,6 +51,11 @@ async def lifespan(app: FastAPI):
 
 async def _startup() -> None:
     await init_db()
+    try:   # ARR: OpenStreetMap extract built once in the background when the map file is mounted
+        from app.modules.m15_road_risk import service as _arr
+        _arr.extract_if_missing()
+    except Exception:
+        logging.getLogger(__name__).exception("ARR extract check failed")
     async with AsyncSessionLocal() as db:
         marked = await mark_stale_jobs(db)
         if marked:

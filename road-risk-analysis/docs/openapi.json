@@ -3849,7 +3849,7 @@
           "Platform settings"
         ],
         "summary": "Get every settings section",
-        "description": "Every settings section (`captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) with its current values (defaults when\nnever saved). Secrets are never returned: each secret field is replaced by a `<field>_set` boolean;\nsome sections add read-only facts (`captcha.using_test_keys`, `smtp.configured`,\n`cloud.redirect_uri`, `cloud.google_configured`, `google_signin.configured` …).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:view`",
+        "description": "Every settings section (`road_analysis`, `captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) with its current values (defaults when\nnever saved). Secrets are never returned: each secret field is replaced by a `<field>_set` boolean;\nsome sections add read-only facts (`captcha.using_test_keys`, `smtp.configured`,\n`cloud.redirect_uri`, `cloud.google_configured`, `google_signin.configured` …).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:view`",
         "operationId": "get_all",
         "responses": {
           "200": {
@@ -3936,7 +3936,7 @@
           "Platform settings"
         ],
         "summary": "Update a settings section",
-        "description": "Merges the body into section `section` (`captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) and returns the section's\nnew public view (secrets as `<field>_set`). Unknown keys are ignored; omitted keys keep their value; a\nsecret that is absent or `null` is kept, an empty string clears it. The whole section is re-validated\n(`422 invalid_settings` lists the faulty fields). Changes apply to the running API within ~10 s\n(`maps` changes reset the Google tile session). Audited as `settings.update` with a redacted diff.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`",
+        "description": "Merges the body into section `section` (`road_analysis`, `captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) and returns the section's\nnew public view (secrets as `<field>_set`). Unknown keys are ignored; omitted keys keep their value; a\nsecret that is absent or `null` is kept, an empty string clears it. The whole section is re-validated\n(`422 invalid_settings` lists the faulty fields). Changes apply to the running API within ~10 s\n(`maps` changes reset the Google tile session). Audited as `settings.update` with a redacted diff.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`",
         "operationId": "put_section",
         "parameters": [
           {
@@ -5489,6 +5489,24 @@
               "title": "Force"
             },
             "description": "Process the file even when the same content (SHA-256) was already processed or is queued (`409 duplicate_video` otherwise)."
+          },
+          {
+            "name": "road",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Road analysis of the journey (bends, series of bends, bridge right after a bend, pictures — ARR module): `true` / `false`; omitted = settings `road_analysis.enabled_by_default`.",
+              "title": "Road"
+            },
+            "description": "Road analysis of the journey (bends, series of bends, bridge right after a bend, pictures — ARR module): `true` / `false`; omitted = settings `road_analysis.enabled_by_default`."
           }
         ],
         "requestBody": {
@@ -6471,6 +6489,24 @@
               "description": "As `POST /jobs/`.",
               "default": false,
               "title": "Force"
+            },
+            "description": "As `POST /jobs/`."
+          },
+          {
+            "name": "road",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "As `POST /jobs/`.",
+              "title": "Road"
             },
             "description": "As `POST /jobs/`."
           }
@@ -14234,10 +14270,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Detection subtype (e.g. the traffic-sign class).",
+              "description": "Detection subtype (e.g. the traffic-sign class); `-` = none of the separate subtypes (potholes without the degraded roads).",
               "title": "Subtype"
             },
-            "description": "Detection subtype (e.g. the traffic-sign class)."
+            "description": "Detection subtype (e.g. the traffic-sign class); `-` = none of the separate subtypes (potholes without the degraded roads)."
           },
           {
             "name": "job_id",
@@ -14785,10 +14821,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Detection subtype (e.g. the traffic-sign class).",
+              "description": "Detection subtype (e.g. the traffic-sign class); `-` = none of the separate subtypes (potholes without the degraded roads).",
               "title": "Subtype"
             },
-            "description": "Detection subtype (e.g. the traffic-sign class)."
+            "description": "Detection subtype (e.g. the traffic-sign class); `-` = none of the separate subtypes (potholes without the degraded roads)."
           },
           {
             "name": "job_id",
@@ -18432,10 +18468,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Detection subtype.",
+              "description": "Detection subtype; `-` = none of the separate subtypes (potholes without the degraded roads).",
               "title": "Subtype"
             },
-            "description": "Detection subtype."
+            "description": "Detection subtype; `-` = none of the separate subtypes (potholes without the degraded roads)."
           },
           {
             "name": "country",
@@ -19475,10 +19511,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Detection subtype.",
+              "description": "Detection subtype; `-` = none of the separate subtypes (potholes without the degraded roads).",
               "title": "Subtype"
             },
-            "description": "Detection subtype."
+            "description": "Detection subtype; `-` = none of the separate subtypes (potholes without the degraded roads)."
           },
           {
             "name": "job_id",
@@ -22414,7 +22450,7 @@
           "Datasets"
         ],
         "summary": "Send the frames to review to Label Studio",
-        "description": "Creates the type's project (\"VIASafe – <type>\") if needed and one task per training frame still\n`needs_box_review` (its current boxes as pre-annotations). Re-running only adds the new frames.\nAudited as `dataset.labelstudio_send`.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `datasets:add`",
+        "description": "Creates the type's project (\"VIASafe – <type>\") if needed and one task per training frame still\n`needs_box_review` (its current boxes as pre-annotations). Re-running only adds the new frames.\nWith `limit` and `reasons` a reviewer gets a first set worth boxing instead of every frame at once.\nAudited as `dataset.labelstudio_send`.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `datasets:add`",
         "operationId": "ls_send",
         "parameters": [
           {
@@ -22430,6 +22466,47 @@
               "title": "Detection Type"
             },
             "description": "Detection type."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 50000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "At most this many NEW tasks this time (the others stay to review and go with a later send).",
+              "title": "Limit"
+            },
+            "description": "At most this many NEW tasks this time (the others stay to review and go with a later send)."
+          },
+          {
+            "name": "reasons",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Rejection reason codes, comma separated: the frames holding a detection a person rejected for one of them are sent first.",
+              "examples": [
+                "road_patch,crack_or_tyre_marks"
+              ],
+              "title": "Reasons"
+            },
+            "description": "Rejection reason codes, comma separated: the frames holding a detection a person rejected for one of them are sent first."
           }
         ],
         "responses": {
@@ -34812,18 +34889,76 @@
           "Reports"
         ],
         "summary": "List report types and their filter options",
-        "description": "The five report types, the values of their `types` / `statuses` filters (with stored counts) and whether the caller may generate each.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "description": "The five report types, the values of their `types` / `statuses` filters with their counts and whether\nthe caller may generate each. The counts follow the period (`period` or `date_from` / `date_to`, same\nrule as the report itself: hazards seen in the period, community reports / events dated in it), so the\nform announces what the PDF will list; the registered units of `collision` have no period.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
         "operationId": "report_types",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Count only the items of this period: `7d`, `30d`, `90d`, `12m` or `all` (default). Ignored with dates.",
+              "title": "Period"
+            },
+            "description": "Count only the items of this period: `7d`, `30d`, `90d`, `12m` or `all` (default). Ignored with dates."
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (inclusive, UTC).",
+              "title": "Date From"
+            },
+            "description": "First day (inclusive, UTC)."
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (inclusive, UTC).",
+              "title": "Date To"
+            },
+            "description": "Last day (inclusive, UTC)."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ReportTypeOut"
                   },
-                  "type": "array",
                   "title": "Response Report Types"
                 }
               }
@@ -34885,6 +35020,31 @@
                         "code": "forbidden",
                         "message": "This API key is not allowed to call this endpoint."
                       }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LegacyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "legacy": {
+                    "summary": "unknown period",
+                    "value": {
+                      "detail": "Unknown period '5d' — expected 7d, 30d, 90d, 12m or all"
                     }
                   }
                 }
@@ -34998,7 +35158,7 @@
           "Reports"
         ],
         "summary": "Generate a PDF report",
-        "description": "Builds the PDF server-side and stores it (MinIO bucket `reports`) for later download. Filters:\n`types` (multi), `statuses`, period, cluster zone / town, and a **path** — a road section, a\nfrom → to pair (driving route through OSRM) or a polyline — keeping only items within\n`corridor_m` of it, listed in path order with their distance along the path (km) and drawn on a\nschematic map. Images are previews of the whole picture (never cropped) linking to the full image\nin the web console.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:add`",
+        "description": "Builds the PDF server-side and stores it (MinIO bucket `reports`) for later download. Filters:\n`types` (multi), `statuses`, period, cluster zone / town, and a **path** — a road section, a\nfrom → to pair (driving route through OSRM) or a polyline — keeping only items within\n`corridor_m` of it, listed in path order with their distance along the path (km) and drawn on the\nmap (on the base map of the console when its tiles can be fetched, else schematic). Images are previews of the whole picture (never cropped) linking to the full image:\nthe picture itself on the public media host (`MEDIA_PUBLIC_URL`, no session needed), else the item\nin the web console.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:add`",
         "operationId": "generate_report",
         "requestBody": {
           "required": true,
@@ -35712,6 +35872,2684 @@
         "x-permission": "reports:view",
         "x-api-key": false
       }
+    },
+    "/road-risk/catalogue": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "ARR criteria, levels, preliminary data and data coverage",
+        "operationId": "catalogue",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "fr",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
+    },
+    "/road-risk/routes": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Routes (itinéraires) with their last analysis",
+        "operationId": "routes",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      },
+      "post": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Add a route",
+        "operationId": "add_route",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:add",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "add"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:add",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:add`"
+      }
+    },
+    "/road-risk/segments": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Every analyst's segment of every route (live map)",
+        "description": "Each segment with its route, direction, road on the map, level (its own annex 3 grid) and counts.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`",
+        "operationId": "all_segments",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false
+      }
+    },
+    "/road-risk/routes/geometry": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Every route's road (overview map)",
+        "description": "The line of each route (a point every ≈ 300 m): its forward analysis when computed, else the road\nthrough its stops. With its level when computed.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`",
+        "operationId": "routes_geometry",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false
+      }
+    },
+    "/road-risk/routes/preview": {
+      "post": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "The road through a route's stops while it is drawn",
+        "description": "Line (a point every ≈ 40 m), length and time of the road through the stops, leg by leg — for the\nroute builder (nothing is saved).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`",
+        "operationId": "arr_route_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false
+      }
+    },
+    "/road-risk/routes/{route_id}": {
+      "patch": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Change a route",
+        "operationId": "patch_route",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`"
+      },
+      "delete": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Delete a route and its analyses",
+        "operationId": "delete_route",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:delete",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "delete"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:delete",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:delete`"
+      }
+    },
+    "/road-risk/routes/{route_id}/analysis": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "The analysis of a route in one direction",
+        "operationId": "analysis",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "forward",
+                "reverse"
+              ],
+              "type": "string",
+              "default": "forward",
+              "title": "Direction"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      },
+      "patch": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Analyst's values, sections, black spots, observation",
+        "operationId": "patch_analysis",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "forward",
+                "reverse"
+              ],
+              "type": "string",
+              "default": "forward",
+              "title": "Direction"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`"
+      }
+    },
+    "/road-risk/routes/{route_id}/analysis/compute": {
+      "post": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "(Re)compute the analysis from the data",
+        "operationId": "compute",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "forward",
+                "reverse"
+              ],
+              "type": "string",
+              "default": "forward",
+              "title": "Direction"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`"
+      }
+    },
+    "/road-risk/routes/{route_id}/roadbook.pdf": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Road-book PDF (annex 2 layout, annex 3 grids, annex 4)",
+        "operationId": "roadbook_pdf",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "forward",
+                "reverse"
+              ],
+              "type": "string",
+              "default": "forward",
+              "title": "Direction"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
+    },
+    "/road-risk/routes/{route_id}/roadbook.xlsx": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Road-book as an editable Excel workbook",
+        "operationId": "roadbook_xlsx",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Route Id"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "forward",
+                "reverse"
+              ],
+              "type": "string",
+              "default": "forward",
+              "title": "Direction"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
+    },
+    "/road-risk/preliminary": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "§4 preliminary analysis",
+        "operationId": "preliminary",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      },
+      "put": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Save the §4 preliminary analysis",
+        "operationId": "put_preliminary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreliminaryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`"
+      }
+    },
+    "/road-risk/osm": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "State of the OpenStreetMap extract",
+        "operationId": "osm",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
+    },
+    "/road-risk/osm/refresh": {
+      "post": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Rebuild the OpenStreetMap extract from the mounted .pbf",
+        "operationId": "osm_refresh",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks settings:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "settings",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "settings:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`"
+      }
+    },
+    "/road-risk/jobs/{job_id}/road-analysis": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Road analysis of one video: status and results",
+        "operationId": "job_road",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      },
+      "post": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Run the road analysis of a processed video again",
+        "description": "Queued: the video is downloaded again from its cloud source when possible (pictures), otherwise\nthe stored positions and speeds are used. Its previous results are replaced.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`",
+        "operationId": "job_road_run",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false
+      }
+    },
+    "/road-risk/road-analysis/runs": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Road analysis status of several videos",
+        "operationId": "road_runs",
+        "parameters": [
+          {
+            "name": "job_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated job ids (≤ 200).",
+              "title": "Job Ids"
+            },
+            "description": "Comma-separated job ids (≤ 200)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
+    },
+    "/road-risk/road-analysis/run-all": {
+      "post": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Road analysis of all processed videos",
+        "operationId": "road_run_all",
+        "parameters": [
+          {
+            "name": "only_missing",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only the videos never analysed (or failed).",
+              "default": true,
+              "title": "Only Missing"
+            },
+            "description": "Only the videos never analysed (or failed)."
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Download each video again for its pictures. `false`: re-measure from the stored positions, keeping the earlier pictures of the events found again (much faster).",
+              "default": true,
+              "title": "Download"
+            },
+            "description": "Download each video again for its pictures. `false`: re-measure from the stored positions, keeping the earlier pictures of the events found again (much faster)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`"
+      }
+    },
+    "/road-risk/observed": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Places observed on the journey videos (bends, series, bridge after a bend)",
+        "operationId": "observed",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "sharp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Bends: only the very sharp ones.",
+              "title": "Sharp"
+            },
+            "description": "Bends: only the very sharp ones."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
+    },
+    "/road-risk/observed/{place_id}": {
+      "patch": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Confirm / reject an observed place, or add a note",
+        "operationId": "observed_patch",
+        "parameters": [
+          {
+            "name": "place_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Place Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:edit",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:edit`"
+      }
+    },
+    "/road-risk/observed/{place_id}/passes": {
+      "get": {
+        "tags": [
+          "Road risk assessment (ARR)"
+        ],
+        "summary": "Every pass of the videos through an observed place",
+        "operationId": "observed_passes",
+        "parameters": [
+          {
+            "name": "place_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Place Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks road_risk:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "road_risk",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "road_risk:view",
+        "x-api-key": false,
+        "description": "---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`"
+      }
     }
   },
   "components": {
@@ -36055,12 +38893,118 @@
             "maximum": 1.0,
             "minimum": 0.0,
             "title": "Pothole Large Box Review Score",
-            "default": 0.8
+            "default": 1.0
           },
           "ignore_osd_text_boxes": {
             "type": "boolean",
             "title": "Ignore Osd Text Boxes",
             "default": true
+          },
+          "ignore_cabin_boxes": {
+            "type": "boolean",
+            "title": "Ignore Cabin Boxes",
+            "default": true
+          },
+          "cabin_mask_frames": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 12.0,
+            "title": "Cabin Mask Frames",
+            "default": 40
+          },
+          "cabin_mask_min_overlap": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.1,
+            "title": "Cabin Mask Min Overlap",
+            "default": 0.5
+          },
+          "ignore_boxes_on_vehicles": {
+            "type": "boolean",
+            "title": "Ignore Boxes On Vehicles",
+            "default": true
+          },
+          "ignore_boxes_on_road_users": {
+            "type": "boolean",
+            "title": "Ignore Boxes On Road Users",
+            "default": true
+          },
+          "road_user_confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.05,
+            "title": "Road User Confidence",
+            "default": 0.35
+          },
+          "pothole_min_bottom_ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Pothole Min Bottom Ratio",
+            "default": 0.5
+          },
+          "pothole_min_height_ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Pothole Min Height Ratio",
+            "default": 0.02
+          },
+          "pothole_min_width_m": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Pothole Min Width M",
+            "default": 0.3
+          },
+          "pothole_max_cm_per_px": {
+            "type": "number",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Pothole Max Cm Per Px",
+            "default": 2.5
+          },
+          "pothole_size_min_car_boxes": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 5.0,
+            "title": "Pothole Size Min Car Boxes",
+            "default": 150
+          },
+          "pothole_min_width_ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Pothole Min Width Ratio",
+            "default": 0.0
+          },
+          "same_object_window_s": {
+            "type": "number",
+            "maximum": 30.0,
+            "minimum": 0.0,
+            "title": "Same Object Window S",
+            "default": 2.0
+          },
+          "traffic_light_min_confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Traffic Light Min Confidence",
+            "default": 0.6
+          },
+          "sign_max_box_ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Sign Max Box Ratio",
+            "default": 0.025
+          },
+          "sign_min_side_ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Sign Min Side Ratio",
+            "default": 0.025
           }
         },
         "type": "object",
@@ -36286,6 +39230,117 @@
         ],
         "title": "AlongRouteQueryIn",
         "description": "Corridor query: return detections that lie within `corridor_m` metres of\nany segment of the supplied polyline.\n`waypoints` must contain at least 2 points (the full OSRM route geometry)."
+      },
+      "AnalysisPatch": {
+        "properties": {
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          },
+          "spot_notes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot Notes"
+          },
+          "cuts_km": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cuts Km"
+          },
+          "manual_spots": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Spots"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SegmentIn"
+                },
+                "type": "array",
+                "maxItems": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments",
+            "description": "The analyst's segments, the whole list ([] = none): each a named stretch from one point of the route to another, placed on its line; what lies inside and its risk index come back with the analysis."
+          }
+        },
+        "type": "object",
+        "title": "AnalysisPatch",
+        "description": "Only the fields sent are changed. `values`: section key → criterion → {value, note} (null = back\nto the automatic value). `spot_notes`: black-spot id → {note, hidden} (null = clear). `cuts_km`:\nthe analyst's section limits (null / [] = automatic sections). `manual_spots`: the whole list."
       },
       "ApiClientCreateIn": {
         "properties": {
@@ -46905,6 +49960,18 @@
             "type": "integer",
             "title": "Not Ready",
             "description": "Frames whose image is not written yet (sent next time)."
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed",
+            "description": "Tasks of frames no longer in the dataset (image gone), deleted.",
+            "default": 0
+          },
+          "left": {
+            "type": "integer",
+            "title": "Left",
+            "description": "Frames still to review that this send left out (`limit`): send again to add them.",
+            "default": 0
           }
         },
         "type": "object",
@@ -48985,6 +52052,14 @@
             },
             "type": "array",
             "title": "Hazard List"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/PathZoneOut"
+            },
+            "type": "array",
+            "title": "Zones",
+            "description": "Exception zones along the path (150 m cells with at least one exception), by km."
           }
         },
         "type": "object",
@@ -49057,6 +52132,14 @@
             "title": "Events By Type",
             "description": "Exceptions per type."
           },
+          "events_by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Events By Severity",
+            "description": "Exceptions per normalised severity: low, medium, high, unknown."
+          },
           "hazards": {
             "additionalProperties": {
               "type": "integer"
@@ -49118,6 +52201,95 @@
         ],
         "title": "PathSectionOut",
         "description": "A homogeneous stretch of the path (same risk level)."
+      },
+      "PathZoneOut": {
+        "properties": {
+          "grid_cell_id": {
+            "type": "string",
+            "title": "Grid Cell Id"
+          },
+          "km": {
+            "type": "number",
+            "title": "Km",
+            "description": "Km from the path start (middle of the zone)."
+          },
+          "from_km": {
+            "type": "number",
+            "title": "From Km"
+          },
+          "to_km": {
+            "type": "number",
+            "title": "To Km"
+          },
+          "events": {
+            "type": "integer",
+            "title": "Events",
+            "description": "How many exceptions happened in this zone."
+          },
+          "points": {
+            "type": "number",
+            "title": "Points",
+            "description": "Weighted points (type × severity × recency)."
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Zone score (0–1): points over the saturation weight."
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity",
+            "description": "Worst normalised severity seen there: low, medium, high or unknown."
+          },
+          "by_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Type"
+          },
+          "by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Severity"
+          },
+          "geometry": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Geometry",
+            "description": "The path along the zone `[lat, lon]`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "grid_cell_id",
+          "km",
+          "from_km",
+          "to_km",
+          "events",
+          "points",
+          "score",
+          "severity",
+          "by_type",
+          "by_severity",
+          "geometry"
+        ],
+        "title": "PathZoneOut",
+        "description": "Where fleet exceptions happened on the path: the events of one 150 m cell."
       },
       "PermissionRow": {
         "properties": {
@@ -49350,6 +52522,40 @@
         "title": "PlaceOut",
         "description": "A place found by the geocoder."
       },
+      "PlacePatch": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "PlacePatch"
+      },
       "PlaceTownOut": {
         "properties": {
           "town": {
@@ -49448,6 +52654,68 @@
         ],
         "title": "PointResolutionOut",
         "description": "Resolution of every type at a point (\"test a point\")."
+      },
+      "PreliminaryIn": {
+        "properties": {
+          "entity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Values"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "PreliminaryIn"
+      },
+      "PreviewIn": {
+        "properties": {
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/StopIn"
+            },
+            "type": "array",
+            "maxItems": 25,
+            "minItems": 2,
+            "title": "Stops"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stops"
+        ],
+        "title": "PreviewIn"
       },
       "ProcessEventFilesIn": {
         "properties": {
@@ -51854,7 +55122,7 @@
               }
             ],
             "title": "Total",
-            "description": "Items currently stored."
+            "description": "Items stored in the requested period."
           }
         },
         "type": "object",
@@ -53067,6 +56335,114 @@
         ],
         "title": "RouteEndpoint"
       },
+      "RouteIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/StopIn"
+            },
+            "type": "array",
+            "maxItems": 25,
+            "minItems": 2,
+            "title": "Stops"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "stops"
+        ],
+        "title": "RouteIn"
+      },
+      "RoutePatch": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StopIn"
+                },
+                "type": "array",
+                "maxItems": 25,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "RoutePatch"
+      },
       "RoutePreview": {
         "properties": {
           "geometry": {
@@ -53355,6 +56731,106 @@
         ],
         "title": "SectionOut",
         "description": "A predefined road section."
+      },
+      "SegmentEnd": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "A′, B′ … (shown on the map)"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place",
+            "description": "The place there (Édéa, PK 41.8 …), shown in the lists"
+          },
+          "lat": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "SegmentEnd"
+      },
+      "SegmentIn": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "from": {
+            "$ref": "#/components/schemas/SegmentEnd"
+          },
+          "to": {
+            "$ref": "#/components/schemas/SegmentEnd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "SegmentIn"
       },
       "SftpConnectOut": {
         "properties": {
@@ -55507,6 +58983,34 @@
         ],
         "title": "StatsWindowOut"
       },
+      "StopIn": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Label",
+            "default": ""
+          },
+          "lat": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "StopIn"
+      },
       "StreamIn": {
         "properties": {
           "name": {
@@ -57318,7 +60822,7 @@
               }
             ],
             "title": "Count",
-            "description": "Items of this type currently stored."
+            "description": "Items of this type stored in the requested period."
           }
         },
         "type": "object",
@@ -60633,6 +64137,10 @@
     {
       "name": "Reports",
       "description": "**Module 14** — PDF reports generated server-side (AI hazards, community reports, historical risk, driver behaviour, collision prevention) with type, period, area and path (road section or from → to corridor) filters; generated files are kept for re-download (RRAP-13-011/012/013)."
+    },
+    {
+      "name": "Road risk assessment (ARR)",
+      "description": "**Road risk assessment (ARR)** — the detailed road-risk analysis of the TOTAL Cameroun specification (2022): routes cut into homogeneous sections, the annex 1 / 3 criteria filled from OpenStreetMap, the route geometry, the dashcam AI and the fleet data (plus the analyst's field survey), section and route levels 1–4, black spots, road-book PDF / Excel, §4 preliminary analysis."
     }
   ],
   "externalDocs": {

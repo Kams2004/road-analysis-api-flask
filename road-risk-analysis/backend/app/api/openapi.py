@@ -69,6 +69,7 @@ TAG_MOBILE = "Mobile configuration"
 TAG_SETTINGS = "Platform settings"
 TAG_AUDIT = "Audit trail"
 TAG_REPORTS = "Reports"
+TAG_ROAD_RISK = "Road risk assessment (ARR)"
 
 
 def _review_transitions_md() -> str:
@@ -214,6 +215,11 @@ def _tags() -> list[dict[str, Any]]:
             "**Module 14** — PDF reports generated server-side (AI hazards, community reports, historical "
             "risk, driver behaviour, collision prevention) with type, period, area and path (road section "
             "or from → to corridor) filters; generated files are kept for re-download (RRAP-13-011/012/013).")},
+        {"name": TAG_ROAD_RISK, "description": (
+            "**Road risk assessment (ARR)** — the detailed road-risk analysis of the TOTAL Cameroun "
+            "specification (2022): routes cut into homogeneous sections, the annex 1 / 3 criteria filled from "
+            "OpenStreetMap, the route geometry, the dashcam AI and the fleet data (plus the analyst's field "
+            "survey), section and route levels 1–4, black spots, road-book PDF / Excel, §4 preliminary analysis.")},
     ]
 
 

@@ -22,6 +22,7 @@ from app.modules.m07_ingestion.routes import jobs
 from app.modules.m08_historical.routes import historical
 from app.modules.m09_exception_patterns.routes import exception_patterns
 from app.modules.m14_reports.routes import reports
+from app.modules.m15_road_risk.routes import road_risk
 from app.modules.m10_collision.routes import vehicles, road_state, trajectory, collisions, alerts
 from app.modules.m10_collision.routes import metrics as collision_metrics
 from app.modules.m11_community.routes import signalements
@@ -238,3 +239,13 @@ def register_routes(app: FastAPI) -> None:
     # Generating also needs the view right of the module the report reads (checked per type).
     app.include_router(reports.router, prefix="/reports", tags=[doc.TAG_REPORTS],
                        dependencies=[module_guard("reports")])
+    app.include_router(road_risk.router, prefix="/road-risk", tags=[doc.TAG_ROAD_RISK], dependencies=[module_guard(
+        "road_risk",
+        read_posts={"/road-risk/routes/preview"},          # the road through stops being drawn: nothing saved
+        overrides={
+            ("POST", "/road-risk/routes/{route_id}/analysis/compute"): ("road_risk", EDIT),
+            ("POST", "/road-risk/osm/refresh"): ("settings", EDIT),
+            ("POST", "/road-risk/jobs/{job_id}/road-analysis"): ("road_risk", EDIT),
+            ("POST", "/road-risk/road-analysis/run-all"): ("road_risk", EDIT),
+        },
+    )])
