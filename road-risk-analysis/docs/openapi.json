@@ -32091,7 +32091,7 @@
           "Historical risk"
         ],
         "summary": "Get the historical risk heatmap",
-        "description": "Every grid cell with events in the period and its overall historical risk score (0–1), riskiest first.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `historical:view`",
+        "description": "Every grid cell with events in the period and its risk score (0–1: recent and severe events count\nmore), riskiest first; cells at 1 are ranked by `risk_points`.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `historical:view`",
         "operationId": "historical_heatmap",
         "parameters": [
           {
@@ -32308,7 +32308,7 @@
           "Historical risk"
         ],
         "summary": "List the top historical risk zones",
-        "description": "Risk zones: cells whose historical score is at least `min_score`, riskiest first, with their coverage.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `historical:view`",
+        "description": "Risk zones: cells whose score is at least `min_score`, riskiest first (cells at 1 by `risk_points`),\nwith their coverage.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `historical:view`",
         "operationId": "historical_zones",
         "parameters": [
           {
@@ -40724,9 +40724,18 @@
           "historical_risk_score": {
             "type": "number",
             "title": "Historical Risk Score",
-            "description": "Risk score 0–1: type-weighted event count divided by `HISTORICAL_RISK_SATURATION_WEIGHT`, capped at 1.",
+            "description": "Risk score 0–1: `risk_points` divided by `HISTORICAL_RISK_SATURATION_WEIGHT`, capped at 1.",
             "examples": [
               0.42
+            ]
+          },
+          "risk_points": {
+            "type": "number",
+            "title": "Risk Points",
+            "description": "What the score is made of, not capped: each event counts for its type weight × its severity multiplier × its age (halved every `HISTORICAL_RISK_HALF_LIFE_DAYS`). Ranks the cells that all reached score 1.",
+            "default": 0.0,
+            "examples": [
+              8.4
             ]
           },
           "road_name": {
@@ -48467,7 +48476,7 @@
           "saturation_weight": {
             "type": "number",
             "title": "Saturation Weight",
-            "description": "Weighted count giving score 1 (`HISTORICAL_RISK_SATURATION_WEIGHT`)."
+            "description": "Risk points giving score 1 (`HISTORICAL_RISK_SATURATION_WEIGHT`)."
           },
           "weights": {
             "additionalProperties": {
@@ -48476,6 +48485,21 @@
             "type": "object",
             "title": "Weights",
             "description": "Weight of each event type in the score."
+          },
+          "severity_multipliers": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Severity Multipliers",
+            "description": "Multiplier of each severity in the score (exception-pattern settings).",
+            "default": {}
+          },
+          "half_life_days": {
+            "type": "number",
+            "title": "Half Life Days",
+            "description": "An event counts half as much every this many days (`HISTORICAL_RISK_HALF_LIFE_DAYS`).",
+            "default": 90.0
           }
         },
         "type": "object",
@@ -63567,9 +63591,18 @@
           "historical_risk_score": {
             "type": "number",
             "title": "Historical Risk Score",
-            "description": "Risk score 0–1: type-weighted event count divided by `HISTORICAL_RISK_SATURATION_WEIGHT`, capped at 1.",
+            "description": "Risk score 0–1: `risk_points` divided by `HISTORICAL_RISK_SATURATION_WEIGHT`, capped at 1.",
             "examples": [
               0.42
+            ]
+          },
+          "risk_points": {
+            "type": "number",
+            "title": "Risk Points",
+            "description": "What the score is made of, not capped: each event counts for its type weight × its severity multiplier × its age (halved every `HISTORICAL_RISK_HALF_LIFE_DAYS`). Ranks the cells that all reached score 1.",
+            "default": 0.0,
+            "examples": [
+              8.4
             ]
           },
           "road_name": {

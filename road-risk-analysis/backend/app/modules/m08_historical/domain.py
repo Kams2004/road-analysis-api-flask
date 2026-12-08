@@ -122,9 +122,13 @@ class ZoneRiskProfile(BaseModel):
     events_by_type: List[EventTypeCount] = Field(..., description="Events per type.")
     earliest_event_at: Optional[datetime] = Field(None, description="Oldest event.")
     latest_event_at: Optional[datetime] = Field(None, description="Most recent event.")
-    historical_risk_score: float = Field(..., description=(  # 0..1, see historical_service._risk_score
-        "Risk score 0–1: type-weighted event count divided by `HISTORICAL_RISK_SATURATION_WEIGHT`, capped at 1."),
+    historical_risk_score: float = Field(..., description=(  # 0..1, see historical_service.current_profiles
+        "Risk score 0–1: `risk_points` divided by `HISTORICAL_RISK_SATURATION_WEIGHT`, capped at 1."),
         examples=[0.42])
+    risk_points: float = Field(0.0, description=(
+        "What the score is made of, not capped: each event counts for its type weight × its severity multiplier "
+        "× its age (halved every `HISTORICAL_RISK_HALF_LIFE_DAYS`). Ranks the cells that all reached score 1."),
+        examples=[8.4])
     road_name: Optional[str] = Field(None, description=(  # most common matched road name in this cell, if any
         "Most common matched road name in the cell."))
     place: Optional[str] = Field(None, description=(

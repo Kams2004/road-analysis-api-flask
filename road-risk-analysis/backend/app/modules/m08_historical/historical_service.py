@@ -17,7 +17,7 @@ model; this step only prepares the data it would train on.
 import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -276,12 +276,18 @@ def current_profiles(rows, cfg, now: datetime) -> List[ZoneRiskProfile]:
             events_by_type=[EventTypeCount(event_type=HistoricalEventType(t), count=n) for t, n in c["counts"].items()],
             earliest_event_at=c["first"], latest_event_at=c["last"],
             historical_risk_score=round(max(0.0, min(1.0, weighted / settings.HISTORICAL_RISK_SATURATION_WEIGHT)), 4),
+            risk_points=round(weighted, 2),
             road_name=max(c["roads"], key=c["roads"].get) if c["roads"] else None,
             high_severity=c["high"], recent_events=c["recent"],
             dominant_type=max(c["w"], key=c["w"].get) if c["w"] else None,
         ))
-    out.sort(key=lambda p: -p.historical_risk_score)
+    out.sort(key=by_risk)
     return out
+
+
+def by_risk(p: ZoneRiskProfile):
+    """Riskiest first; cells that all reached the top of the scale are ranked by their points."""
+    return (-p.historical_risk_score, -p.risk_points, p.grid_cell_id)
 
 
 async def _current_profiles(db: AsyncSession, rows) -> List[ZoneRiskProfile]:
@@ -369,16 +375,36 @@ def weights() -> Dict[str, float]:
 
 # ── grouped reads (app/modules/m08_historical/aggregates.py) → Module 4 answers ──
 
-def profiles_from_squares(rows, cell_size_m: float) -> List[ZoneRiskProfile]:
+def profiles_from_squares(rows, cell_size_m: float, cfg=None, ref: Optional[datetime] = None) -> List[ZoneRiskProfile]:
     """Cell risk profiles from ~110 m square rows (k_lat, k_lon, event_type, road_name, n,
-    lat_sum, lon_sum, first_at, last_at): each square goes to the grid cell of its mean position."""
-    from app.modules.m08_historical.aggregates import as_dt
+    lat_sum, lon_sum, first_at, last_at): each square goes to the grid cell of its mean position.
+
+    With `cfg` (the severity rules) the rows also carry `day` and `severity` and the score is the
+    current-risk one, as around a position / along a route (current_profiles): every event counts for
+    its type weight × its severity multiplier × its age at `ref` (halved every
+    HISTORICAL_RISK_HALF_LIFE_DAYS) — a busy road does not stay at 100 % for ever, and the cells
+    that do reach 100 % are still ranked by their points. Without `cfg`: the type-weighted count."""
+    from app.modules.m08_historical.aggregates import as_date, as_dt
+    half = settings.HISTORICAL_RISK_HALF_LIFE_DAYS
+    ref = ref or datetime.utcnow()
+    recent_since = (ref - timedelta(days=90)).date()
     cells: Dict[str, dict] = {}
     for r in rows:
         n = int(r.n)
         cid = grid_cell_id(r.lat_sum / n, r.lon_sum / n, cell_size_m)
-        c = cells.setdefault(cid, {"counts": defaultdict(int), "roads": defaultdict(int), "first": None, "last": None})
+        c = cells.setdefault(cid, {"counts": defaultdict(int), "w": defaultdict(float), "roads": defaultdict(int),
+                                   "first": None, "last": None, "high": 0, "recent": 0})
         c["counts"][r.event_type] += n
+        type_w = _EVENT_TYPE_WEIGHT.get(HistoricalEventType(r.event_type), 0.5)
+        if cfg is None:
+            c["w"][r.event_type] += type_w * n
+        else:
+            day = as_date(r.day)
+            # every event of the day takes the age of its noon: at most half a day off, 0.4 % of the weight
+            age = recency(datetime.combine(day, datetime.min.time()) + timedelta(hours=12), ref, half)
+            c["w"][r.event_type] += type_w * cfg.multiplier(r.severity) * age * n
+            c["high"] += n if r.severity == "high" else 0
+            c["recent"] += n if day >= recent_since else 0
         if r.road_name:
             c["roads"][r.road_name] += n
         f, l_ = as_dt(r.first_at), as_dt(r.last_at)
@@ -387,14 +413,19 @@ def profiles_from_squares(rows, cell_size_m: float) -> List[ZoneRiskProfile]:
     profiles = []
     for cid, c in cells.items():
         lat, lon = grid_cell_center(cid)
+        weighted = sum(c["w"].values())
         profiles.append(ZoneRiskProfile(
             grid_cell_id=cid, center_latitude=lat, center_longitude=lon,
             total_events=sum(c["counts"].values()),
             events_by_type=[EventTypeCount(event_type=HistoricalEventType(t), count=k) for t, k in c["counts"].items()],
-            earliest_event_at=c["first"], latest_event_at=c["last"], historical_risk_score=_risk_score(c["counts"]),
+            earliest_event_at=c["first"], latest_event_at=c["last"],
+            historical_risk_score=round(max(0.0, min(1.0, weighted / settings.HISTORICAL_RISK_SATURATION_WEIGHT)), 4),
+            risk_points=round(weighted, 2),
             road_name=max(c["roads"], key=c["roads"].get) if c["roads"] else None,
+            high_severity=c["high"], recent_events=c["recent"],
+            dominant_type=max(c["w"], key=c["w"].get) if cfg is not None and c["w"] else None,
         ))
-    profiles.sort(key=lambda p: -p.historical_risk_score)
+    profiles.sort(key=by_risk)
     return profiles
 
 

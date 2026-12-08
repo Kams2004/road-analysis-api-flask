@@ -326,9 +326,12 @@ async def _scope(db: AsyncSession, win, bbox, country):
 
 
 async def _profiles(db: AsyncSession, cfg, scope):
+    """The cells of the period with their current-risk score: type × severity × age of each event, the
+    age counted at the end of the period (today for a period that runs up to now)."""
     from app.modules.m08_historical import aggregates as G
-    rows = await G.cell_rows(db, cfg, scope, ("k_lat", "k_lon", "event_type", "road_name"))
-    return historical_service.profiles_from_squares(rows, settings.HISTORICAL_GRID_CELL_SIZE_M)
+    rows = await G.cell_rows(db, cfg, scope, ("day", "k_lat", "k_lon", "event_type", "severity", "road_name"))
+    return historical_service.profiles_from_squares(rows, settings.HISTORICAL_GRID_CELL_SIZE_M, cfg,
+                                                    min(scope.end, _dt.utcnow()))
 
 
 def _hparams(period, date_from, date_to, bbox, country, **extra) -> dict:
@@ -350,8 +353,12 @@ class HistoricalOverviewOut(BaseModel):
     last_event_at: Optional[_dt] = Field(None, description="Most recent event of the period.")
     last_import_at: Optional[_dt] = Field(None, description="Most recent import (any period).")
     cell_size_m: float = Field(..., description="Grid cell size, metres (`HISTORICAL_GRID_CELL_SIZE_M`).")
-    saturation_weight: float = Field(..., description="Weighted count giving score 1 (`HISTORICAL_RISK_SATURATION_WEIGHT`).")
+    saturation_weight: float = Field(..., description="Risk points giving score 1 (`HISTORICAL_RISK_SATURATION_WEIGHT`).")
     weights: Dict[str, float] = Field(..., description="Weight of each event type in the score.")
+    severity_multipliers: Dict[str, float] = Field({}, description="Multiplier of each severity in the score "
+                                                                    "(exception-pattern settings).")
+    half_life_days: float = Field(90.0, description="An event counts half as much every this many days "
+                                                    "(`HISTORICAL_RISK_HALF_LIFE_DAYS`).")
 
 
 @router.get("/overview", response_model=HistoricalOverviewOut, summary="Get historical risk KPIs",
@@ -385,8 +392,9 @@ async def historical_overview(period: str = _PERIOD_Q, date_from: Optional[date]
             last_event_at=G.as_dt(span.last_at) if total else None,
             last_import_at=last_import, cell_size_m=settings.HISTORICAL_GRID_CELL_SIZE_M,
             saturation_weight=settings.HISTORICAL_RISK_SATURATION_WEIGHT, weights=historical_service.weights(),
+            severity_multipliers=dict(cfg.severity_multipliers), half_life_days=settings.HISTORICAL_RISK_HALF_LIFE_DAYS,
         )
-    return await agg_cache.cached("hist.overview", _hparams(period, date_from, date_to, bbox, country), compute,
+    return await agg_cache.cached("hist.overview2", _hparams(period, date_from, date_to, bbox, country), compute,
                                   enabled=sc.rollups)
 
 
@@ -396,7 +404,8 @@ async def historical_heatmap(period: str = _PERIOD_Q, date_from: Optional[date] 
                              date_to: Optional[date] = _TO_Q, bbox: Optional[str] = _BBOX_Q,
                              country: Optional[List[str]] = _COUNTRY_Q,
                              db: AsyncSession = Depends(get_db)):
-    """Every grid cell with events in the period and its overall historical risk score (0–1), riskiest first."""
+    """Every grid cell with events in the period and its risk score (0–1: recent and severe events count
+    more), riskiest first; cells at 1 are ranked by `risk_points`."""
     from app.modules.m08_historical import agg_cache
     win = _win(period, date_from, date_to)
     cfg, sc = await _scope(db, win, bbox, country)
@@ -405,7 +414,7 @@ async def historical_heatmap(period: str = _PERIOD_Q, date_from: Optional[date] 
         from app.modules.m03_maps import place_names
         return await place_names.attach(db, _cells(await _profiles(db, cfg, sc)), "center_latitude",
                                         "center_longitude")
-    return await agg_cache.cached("hist.heatmap", _hparams(period, date_from, date_to, bbox, country), compute,
+    return await agg_cache.cached("hist.heatmap2", _hparams(period, date_from, date_to, bbox, country), compute,
                                   enabled=sc.rollups)
 
 
@@ -417,7 +426,8 @@ async def historical_zones(period: str = _PERIOD_Q, date_from: Optional[date] = 
                            limit: int = Query(50, ge=1, le=500, description="Maximum zones."),
                            country: Optional[List[str]] = _COUNTRY_Q,
                            db: AsyncSession = Depends(get_db)):
-    """Risk zones: cells whose historical score is at least `min_score`, riskiest first, with their coverage."""
+    """Risk zones: cells whose score is at least `min_score`, riskiest first (cells at 1 by `risk_points`),
+    with their coverage."""
     from app.modules.m08_historical import agg_cache
     win = _win(period, date_from, date_to)
     cfg, sc = await _scope(db, win, bbox, country)
@@ -427,7 +437,7 @@ async def historical_zones(period: str = _PERIOD_Q, date_from: Optional[date] = 
         cells = _cells(await _profiles(db, cfg, sc))
         return await place_names.attach(db, [c for c in cells if c.historical_risk_score >= min_score][:limit],
                                         "center_latitude", "center_longitude")
-    return await agg_cache.cached("hist.zones", _hparams(period, date_from, date_to, bbox, country,
+    return await agg_cache.cached("hist.zones2", _hparams(period, date_from, date_to, bbox, country,
                                                          min_score=min_score, limit=limit), compute,
                                   enabled=sc.rollups)
 

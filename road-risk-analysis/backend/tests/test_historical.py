@@ -8,7 +8,7 @@ the same precedent Steps 2-5's orchestration layers (road_state_service,
 trajectory_service, collision_service, alert_service) followed — only their
 pure core logic has automated tests here.
 """
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -319,6 +319,9 @@ async def test_historical_overview_zones_trends_imports(hist_client):
     assert (await c.get("/historical/overview", params={"period": "30d"})).json()["total_events"] == 8
     z = (await c.get("/historical/zones")).json()
     assert len(z) == 1 and z[0]["historical_risk_score"] == 1.0 and z[0]["coverage"] == "medium"
+    # 8 accidents of the last 8 days: 5 points each, barely aged — far over the 20 points of score 1
+    assert 37 < z[0]["risk_points"] < 40 and z[0]["recent_events"] == 8 and z[0]["dominant_type"] == "ACCIDENT"
+    assert o["half_life_days"] == 90 and o["severity_multipliers"]["high"] == 2.0
     h = (await c.get("/historical/heatmap")).json()
     assert {x["coverage"] for x in h} == {"medium", "low"}
     t = (await c.get("/historical/trends", params={"period": "30d"})).json()
@@ -327,6 +330,36 @@ async def test_historical_overview_zones_trends_imports(hist_client):
     imp = (await c.get("/historical/imports")).json()
     assert {b["source"] for b in imp} == {"pytest", "ymane"}
     assert (await c.get("/historical/overview", params={"period": "x"})).status_code == 422
+
+
+def test_dashboard_cells_fade_with_age_and_rank_past_the_top_of_the_scale():
+    """The console's cells take the current-risk rule: an old busy cell no longer sits at 100 %, and
+    two cells at 100 % are ordered by their points."""
+    from types import SimpleNamespace
+    from app.modules.m08_historical.historical_service import profiles_from_squares
+    from app.modules.m09_exception_patterns.settings import ExceptionPatternSettings
+    cfg = ExceptionPatternSettings()
+    ref = datetime(2026, 6, 1, 12, 0, 0)
+
+    def sq(k, days_ago, n, severity="medium", t="SPEEDING"):
+        at = ref - timedelta(days=days_ago)
+        lat, lon = KAMBO[0] + k * 0.01, KAMBO[1]
+        return SimpleNamespace(day=at.date(), k_lat=int(lat * 1000), k_lon=int(lon * 1000), event_type=t,
+                               severity=severity, road_name="N3", n=n, lat_sum=lat * n, lon_sum=lon * n,
+                               first_at=at, last_at=at)
+
+    rows = [sq(0, 0, 30), sq(1, 0, 60), sq(2, 360, 30), sq(3, 0, 10, "high"), sq(3, 0, 10, "low")]
+    busy, busier, old, mixed = (next(p for p in profiles_from_squares(rows, 150.0, cfg, ref)
+                                     if abs(p.center_latitude - (KAMBO[0] + k * 0.01)) < 0.002) for k in range(4))
+    assert busy.historical_risk_score == 1.0 and busier.historical_risk_score == 1.0
+    assert busier.risk_points == 60.0 and busy.risk_points == 30.0            # same day, medium severity: 1 point each
+    assert 0.08 < old.historical_risk_score < 0.11                            # 30 events a year old: 30 × 0.5⁴ / 20
+    assert old.total_events == 30 and old.recent_events == 0
+    assert mixed.risk_points == 25.0 and mixed.high_severity == 10            # 10 × 2.0 + 10 × 0.5
+    order = [p.grid_cell_id for p in profiles_from_squares(rows, 150.0, cfg, ref)]
+    assert order[:3] == [busier.grid_cell_id, busy.grid_cell_id, mixed.grid_cell_id] and order[-1] == old.grid_cell_id
+    # without the severity rules: the plain type-weighted count, as before
+    assert profiles_from_squares([sq(2, 360, 30)], 150.0)[0].historical_risk_score == 1.0
 
 
 def test_current_risk_weighs_severity_and_recency():

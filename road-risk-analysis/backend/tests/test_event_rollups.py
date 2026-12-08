@@ -72,7 +72,8 @@ async def answers(db, cfg, use: bool, countries=None, sources=None, severities=N
         "heatmap": await views.heatmap(db, cfg, s, 250.0),
         "zones": await views.zones(db, cfg, s, 50),
         "cells": [p.model_dump() for p in historical_service.profiles_from_squares(
-            await G.cell_rows(db, cfg, every, ("k_lat", "k_lon", "event_type", "road_name")), 150.0)],
+            await G.cell_rows(db, cfg, every, ("day", "k_lat", "k_lon", "event_type", "severity", "road_name")),
+            150.0, cfg, NOW)],
         "days": sorted((str(G.as_date(r.day)), r.event_type, int(r.n)) for r in days),
         "squares": await G.squares_per_bucket(db, cfg, every, "week"),
         "countries": await G.countries(db, use),
