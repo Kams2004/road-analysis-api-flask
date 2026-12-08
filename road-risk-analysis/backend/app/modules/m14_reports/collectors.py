@@ -17,6 +17,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import quote
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,6 +47,8 @@ class Ctx:
     include_images: bool = True
     max_images: int = 60
     web_base: str = "http://localhost:3000"
+    media_base: str = ""                    # public media host ("" = image links open the web console)
+    public_buckets: Tuple[str, ...] = ("detections", "signalements")
     lang: str = "en"
     generated_by: Optional[str] = None
     now: datetime = field(default_factory=datetime.utcnow)
@@ -124,6 +127,30 @@ def _map(ctx: Ctx, items: Sequence[Tuple[Optional[float], Any]], lat_of, lon_of,
 
 def _console(ctx: Ctx, path: str) -> str:
     return ctx.web_base.rstrip("/") + path
+
+
+def _media(ctx: Ctx, url: Optional[str]) -> Optional[str]:
+    """Public address of a stored image ("<endpoint>/<bucket>/<object>", the form saved on detections and
+    community reports): the full picture on the media host, opened by anyone holding the report - no session.
+    None without a media host, or for a bucket that is not served publicly."""
+    if not ctx.media_base or not url:
+        return None
+    parts = url.split("://", 1)[-1].split("/", 2)
+    if len(parts) < 3 or parts[1] not in ctx.public_buckets or not parts[2] or ".." in parts[2].split("/"):
+        return None
+    return f"{ctx.media_base.rstrip('/')}/{parts[1]}/{quote(parts[2], safe='/')}"
+
+
+def _image_cell(ctx: Ctx, image: Optional[bytes], stored_url: Optional[str], console_link: str) -> dict:
+    """Image cell of a table: the preview and a link to the full picture - the picture itself when the
+    media host is known, else the item in the web console."""
+    direct = _media(ctx, stored_url)
+    return {"image": image, "link": direct or console_link,
+            "label": ctx.t("open_image") if stored_url else ctx.t("open_console")}
+
+
+def _image_note(ctx: Ctx) -> str:
+    return ctx.t("image_note_public") if ctx.media_base else ctx.t("image_note")
 
 
 def _chart_counts(title: str, counter: Dict[str, int], t, horizontal: bool = True) -> dict:
@@ -222,11 +249,11 @@ def build_hazards(ctx: Ctx, kept: Sequence[tuple], covers: Dict[str, tuple], ima
         row = [str(i)] + ([f"{km:.1f}"] if with_path else []) + [
             {"text": h.code, "link": link}, f"{t(h.type)}{sub}", loc, t(h.status),
             str(h.detection_count or 0), _d(h.last_seen_at or h.last_detected_at),
-            {"image": images.get(h.id), "link": link, "label": t("open_image")}]
+            _image_cell(ctx, images.get(h.id), (cover[1] or cover[2]) if cover else None, link)]
         rows.append(row)
     blocks.append({"kind": "heading", "text": t("hazard_list")})
     if rows:
-        blocks.append({"kind": "para", "text": t("image_note"), "small": True})
+        blocks.append({"kind": "para", "text": _image_note(ctx), "small": True})
         blocks.append({"kind": "table", "columns": cols, "rows": rows})
     else:
         blocks.append({"kind": "para", "text": t("no_data")})
@@ -292,14 +319,13 @@ def build_community(ctx: Ctx, kept: Sequence[tuple], images: Dict[str, bytes]) -
         loc = f"{s.location_name or ''}\n{s.latitude:.5f}, {s.longitude:.5f}".strip()
         if s.description:
             loc += f"\n{s.description[:120]}"
-        img = {"image": images.get(s.id), "link": link,
-               "label": t("open_image") if s.image_url else t("open_console")}
+        img = _image_cell(ctx, images.get(s.id), s.image_url, link)
         rows.append([str(i)] + ([f"{km:.1f}"] if with_path else []) + [
             {"text": t(_val(s.type)), "link": link}, loc, t(_val(s.status)), _d(s.reported_at, True),
             f"{s.present_count or 0} / {s.absent_count or 0}", img])
     blocks.append({"kind": "heading", "text": t("report_list")})
     if rows:
-        blocks.append({"kind": "para", "text": t("image_note"), "small": True})
+        blocks.append({"kind": "para", "text": _image_note(ctx), "small": True})
         blocks.append({"kind": "table", "columns": cols, "rows": rows})
     else:
         blocks.append({"kind": "para", "text": t("no_data")})

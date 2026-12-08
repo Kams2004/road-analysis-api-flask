@@ -9,13 +9,17 @@ EN = {
     "path_length": "Path length", "statuses": "Statuses",
     "map": "Map", "map_path_note": "Schematic map: the path with its km markers and the items (numbers = table rows).",
     "map_note": "Schematic map of the items (no background map).",
+    "map_path_note_bg": "The path with its km markers and the items (numbers = table rows).",
+    "map_note_bg": "Position of the items.", "map_background": "Background map:",
     "km": "km", "km_along": "Km", "offset": "Offset (m)",
     "no_data": "No data for these filters.",
     "image": "Image", "open_image": "Open full image", "open_console": "Open in console",
     "image_note": "Previews show the whole frame scaled down (never cropped); the link opens the full image in the "
                   "web console (sign-in required).",
+    "image_note_public": "Previews show the whole frame scaled down (never cropped); the link under a preview opens "
+                         "the full image in the browser, without signing in to the platform.",
     # hazards
-    "hazards_title": "AI hazards report", "hazards": "Hazards", "code": "Code", "type": "Type",
+    "hazards_title": "Detected hazards report", "hazards": "Hazards", "code": "Code", "type": "Type",
     "location": "Location", "status": "Status", "detections": "Detections", "last_seen": "Last seen",
     "first_seen": "First seen", "confidence": "Confidence", "by_type": "By type", "by_status": "By status",
     "by_town": "By town", "recurring": "Recurring spots", "active": "Active", "resolved": "Resolved",
@@ -64,11 +68,15 @@ FR = {
     "map": "Carte", "map_path_note": "Carte schématique : l'itinéraire, ses repères kilométriques et les éléments "
                                      "(numéros = lignes du tableau).",
     "map_note": "Carte schématique des éléments (sans fond de carte).",
+    "map_path_note_bg": "L'itinéraire, ses repères kilométriques et les éléments (numéros = lignes du tableau).",
+    "map_note_bg": "Position des éléments.", "map_background": "Fond de carte :",
     "km_along": "Km", "offset": "Écart (m)", "no_data": "Aucune donnée pour ces filtres.",
     "image": "Image", "open_image": "Ouvrir l'image complète", "open_console": "Ouvrir dans la console",
     "image_note": "Les aperçus montrent l'image entière réduite (jamais rognée) ; le lien ouvre l'image complète "
                   "dans la console web (connexion requise).",
-    "hazards_title": "Rapport des dangers détectés par l'IA", "hazards": "Dangers", "code": "Code", "type": "Type",
+    "image_note_public": "Les aperçus montrent l'image entière réduite (jamais rognée) ; le lien sous l'aperçu ouvre "
+                         "l'image complète dans le navigateur, sans connexion à la plateforme.",
+    "hazards_title": "Rapport des dangers détectés", "hazards": "Dangers", "code": "Code", "type": "Type",
     "location": "Localisation", "status": "Statut", "detections": "Détections", "last_seen": "Vu en dernier",
     "first_seen": "Vu en premier", "confidence": "Confiance", "by_type": "Par type", "by_status": "Par statut",
     "by_town": "Par ville", "recurring": "Points récurrents", "active": "Actif", "resolved": "Résolu",
@@ -114,11 +122,15 @@ ES = {
     "map": "Mapa", "map_path_note": "Mapa esquemático: la ruta con sus hitos kilométricos y los elementos "
                                     "(números = filas de la tabla).",
     "map_note": "Mapa esquemático de los elementos (sin mapa de fondo).",
+    "map_path_note_bg": "La ruta con sus hitos kilométricos y los elementos (números = filas de la tabla).",
+    "map_note_bg": "Posición de los elementos.", "map_background": "Mapa de fondo:",
     "offset": "Desvío (m)", "no_data": "No hay datos para estos filtros.",
     "image": "Imagen", "open_image": "Abrir la imagen completa", "open_console": "Abrir en la consola",
     "image_note": "Las vistas previas muestran la imagen entera reducida (nunca recortada); el enlace abre la imagen "
                   "completa en la consola web (requiere iniciar sesión).",
-    "hazards_title": "Informe de peligros detectados por IA", "hazards": "Peligros", "code": "Código", "type": "Tipo",
+    "image_note_public": "Las vistas previas muestran la imagen entera reducida (nunca recortada); el enlace bajo la "
+                         "vista previa abre la imagen completa en el navegador, sin iniciar sesión en la plataforma.",
+    "hazards_title": "Informe de peligros detectados", "hazards": "Peligros", "code": "Código", "type": "Tipo",
     "location": "Ubicación", "status": "Estado", "detections": "Detecciones", "last_seen": "Visto por última vez",
     "first_seen": "Visto por primera vez", "confidence": "Confianza", "by_type": "Por tipo", "by_status": "Por estado",
     "by_town": "Por ciudad", "recurring": "Puntos recurrentes", "active": "Activo", "resolved": "Resuelto",

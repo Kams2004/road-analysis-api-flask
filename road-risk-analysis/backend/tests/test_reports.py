@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.modules.m09_exception_patterns.analytics import resolve_window
-from app.modules.m14_reports import collectors, pathfilter, pdf
+from app.modules.m14_reports import basemap, collectors, pathfilter, pdf
 from app.modules.m14_reports.i18n import translator
 
 NOW = datetime(2026, 10, 20, 12, 0)
@@ -117,8 +117,112 @@ def test_hazards_report_on_a_path_renders_pdf_with_links():
     assert b"https://console.example/detections?hazard=h1&detection=d1" in out
     assert b"/Subtype /Image" in out or b"/Subtype/Image" in out
     text = _text(out)
-    assert "AI hazards report" in text and "HZ-000001" in text and "Douala - Bafoussam (N5)" in text
-    assert "Open full image" in text and "never cropped" in text
+    assert "Detected hazards report" in text and "HZ-000001" in text and "Douala - Bafoussam (N5)" in text
+    assert "Open full image" in text and "never cropped" in text and "sign-in required" in text
+    assert translator("fr")("hazards_title") == "Rapport des dangers détectés"
+
+
+def test_image_links_open_the_full_picture_on_the_media_host():
+    """With a public media host the image link is the picture itself (no session); the code still opens the
+    console. Only the public buckets, never a path climbing out of them."""
+    ctx = _ctx(types=["pothole"], media_base="https://media.example/")
+    hazards = [_hazard(1, 4.09, 9.7002), _hazard(2, 4.02, 9.7001), _hazard(3, 4.05, 9.7003)]
+    covers = {"h1": ("d1", "minio:9000/detections/job 1/frames/a b.jpg", None),
+              "h2": ("d2", None, "minio:9000/detections/j2/crop.jpg"), "h3": ("d3", None, None)}
+    data = collectors.build_hazards(ctx, [(None, 0.0, h) for h in hazards], covers, {"h1": _png(640, 360)})
+    table = next(b for b in data["blocks"] if b["kind"] == "table")
+    cells = {r[1]["text"]: r[-1] for r in table["rows"]}
+    assert cells["HZ-000001"]["link"] == "https://media.example/detections/job%201/frames/a%20b.jpg"
+    assert cells["HZ-000002"]["link"] == "https://media.example/detections/j2/crop.jpg"       # crop when no frame
+    assert cells["HZ-000003"]["link"] == "https://console.example/detections?hazard=h3&detection=d3"
+    assert cells["HZ-000003"]["label"] == "Open in console" and cells["HZ-000001"]["label"] == "Open full image"
+    assert table["rows"][0][1]["link"] == "https://console.example/detections?hazard=h1&detection=d1"
+    out = pdf.render(data, t=ctx.t, report_id="r-1", generated_at=NOW, generated_by=None)
+    assert b"https://media.example/detections/job%201/frames/a%20b.jpg" in out
+    assert "without signing in" in _text(out)
+    for bad in ("minio:9000/reports/2026/11/x.pdf", "minio:9000/datasets/a.jpg", "minio:9000/detections/../reports/x",
+                "minio:9000/detections", "", None):
+        assert collectors._media(ctx, bad) is None
+    assert collectors._media(_ctx(), "minio:9000/detections/a.jpg") is None                    # no media host
+    s = SimpleNamespace(id="s1", type="pothole", status="actif", latitude=4.05, longitude=9.7, location_name="Akwa",
+                        description=None, image_url="minio:9000/signalements/s1.jpg", reported_at=NOW,
+                        present_count=2, absent_count=0, uncertain=False)
+    com = collectors.build_community(_ctx(report_type="community", media_base="https://media.example"),
+                                     [(None, 0.0, s)], {})
+    row = next(b for b in com["blocks"] if b["kind"] == "table")["rows"][0]
+    assert row[-1]["link"] == "https://media.example/signalements/s1.jpg"
+
+
+# ── background map ───────────────────────────────────────────────────────────
+
+def test_view_fits_every_position_and_limits_the_tiles():
+    pts = [(4.05, 9.70), (3.87, 11.52), (5.48, 10.42), (10.59, 14.32)]            # Douala … Maroua
+    v = basemap.view_for(pts, 900, 540, pad=40, bottom=50)
+    assert 0 < len(v.tiles()) <= basemap.MAX_TILES and 0.5 <= v.k <= 2.0
+    for lat, lon in pts:
+        x, y = v.xy(lat, lon)
+        assert 40 - 1e-6 <= x <= 860 + 1e-6 and 40 - 1e-6 <= y <= 540 - 50 - 40 + 1e-6
+    north, south = v.xy(10.59, 14.32), v.xy(3.87, 14.32)
+    assert north[1] < south[1]                                                    # y grows southwards
+    assert abs(v.xy(4.0, 9.0)[0] - v.xy(8.0, 9.0)[0]) < 1e-6                      # a meridian is vertical
+    # the scale: 1 degree of longitude at this latitude, measured in the picture
+    x0, x1 = v.xy(v.lat, 10.0)[0], v.xy(v.lat, 11.0)[0]
+    assert abs((x1 - x0) * v.m_per_px - 111_320 * __import__("math").cos(__import__("math").radians(v.lat))) < 300
+    # one point: street level, never past the deepest zoom; nothing to show: no view
+    one = basemap.view_for([(4.05, 9.70)], 900, 540)
+    assert one.zoom <= basemap.MAX_ZOOM and abs(one.xy(4.05, 9.70)[0] - 450) < 1e-6
+    assert basemap.view_for([], 900, 540) is None and basemap.view_for([(None, None)], 900, 540) is None
+    # the grid covers the picture
+    cols, rows, left, top = v.grid()
+    assert 0 <= left < 256 and 0 <= top < 256
+    assert cols * 256 >= left + v.width / v.k - 1e-6 and rows * 256 >= top + v.height / v.k - 1e-6
+
+
+async def test_basemap_is_built_from_tiles_and_fails_soft(monkeypatch):
+    basemap.clear_cache()
+    asked = []
+
+    async def tiles(urls, provider, zoom, addresses, timeout_s=0):
+        asked.append((provider, zoom, len(addresses)))
+        return {a: _png(256, 256) for a in addresses}
+
+    monkeypatch.setattr(basemap, "fetch_tiles", tiles)
+    spec = {"path": LINE, "points": [(4.02, 9.7001, 1, "pothole")], "legend": [("Pothole", "pothole")]}
+    bm = await basemap.build(spec, ["https://tiles.example/{z}/{x}/{y}.png"], provider="osm",
+                             attribution="(c) Example", aspect=0.6, bottom_share=0.1)
+    from PIL import Image
+    im = Image.open(io.BytesIO(bm.jpeg))
+    assert im.size == (basemap.WIDTH_PX, 540) and bm.view.width == 900 and asked[0][0] == "osm"
+    r, g, b = im.getpixel((450, 200))
+    assert r > 150 and g < 90 and b < 90                                         # the tiles, not the empty sheet
+
+    async def none(urls, provider, zoom, addresses, timeout_s=0):
+        return {}
+
+    monkeypatch.setattr(basemap, "fetch_tiles", none)
+    assert await basemap.build(spec, ["https://tiles.example/{z}/{x}/{y}.png"]) is None      # tile server down
+    assert await basemap.build({"path": None, "points": []}, ["https://tiles.example/{z}/{x}/{y}.png"]) is None
+    assert await basemap.build(spec, []) is None
+
+
+def test_map_is_drawn_on_the_background_and_schematic_without():
+    path = pathfilter.Path("Douala - Bafoussam (N5)", LINE, corridor_m=60)
+    ctx = _ctx(types=["pothole"], path=path, t=translator("fr"))
+    kept = ctx.path.keep([_hazard(1, 4.09, 9.7002), _hazard(2, 4.02, 9.7001)])
+    data = collectors.build_hazards(ctx, kept, {}, {})
+    plain = pdf.render(data, t=ctx.t, report_id="r-1", generated_at=NOW, generated_by=None)
+    assert "Carte schématique" in _text(plain)
+    view = basemap.view_for(basemap.coords_of(data["map"]), 900, int(round(900 * pdf.MAP_H_BG / pdf.CONTENT_W)),
+                            bottom=900 * pdf.MAP_LEGEND_H / pdf.CONTENT_W)
+    jpeg = basemap.stitch(view, {(x, y): _png(256, 256) for _, _, x, y in view.tiles()})
+    data["map"]["basemap"] = basemap.Basemap(jpeg, view, "© OpenStreetMap contributors", "osm")
+    out = pdf.render(data, t=ctx.t, report_id="r-1", generated_at=NOW, generated_by=None)
+    text = _text(out)
+    assert "Fond de carte : © OpenStreetMap contributors" in text and "schématique" not in text
+    assert out.count(b"/Subtype /Image") + out.count(b"/Subtype/Image") >= 1 and len(out) > len(plain)
+    # the items sit where the picture has them: the two ends of the path, inside the map
+    d = pdf.map_drawing(data["map"], ctx.t)
+    assert abs(d.height - pdf.MAP_H_BG) < 1e-6 and pdf.map_drawing({**data["map"], "basemap": None}, ctx.t).height == pdf.MAP_H
 
 
 def test_every_report_type_builds_and_renders_even_empty():
@@ -151,7 +255,10 @@ async def client(monkeypatch):
     from app.core import settings_service
     from app.core.db.session import Base, get_db
     from app.core.storage import minio_service
+    from app.modules.m06_hazards.models.hazard import Hazard
     from app.modules.m08_historical.models.historical_event import HistoricalEventRecord as E
+    from app.modules.m10_collision.models.vehicle import Vehicle
+    from app.modules.m11_community.models.signalement import Signalement
     from app.modules.m13_admin.models.system_setting import SystemSetting
     from app.modules.m14_reports.models.report import GeneratedReport
     from app.modules.m14_reports.routes.reports import router
@@ -161,16 +268,28 @@ async def client(monkeypatch):
     monkeypatch.setattr(minio_service, "get_report", lambda name: store[name])
     monkeypatch.setattr(minio_service, "remove_report", lambda name: store.pop(name, None))
 
+    async def tiles(urls, provider, zoom, addresses, timeout_s=0):               # no network in the tests
+        return {a: _png(256, 256) for a in addresses}
+
+    monkeypatch.setattr(basemap, "fetch_tiles", tiles)
+
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(
-            c, tables=[E.__table__, SystemSetting.__table__, GeneratedReport.__table__]))
+            c, tables=[E.__table__, SystemSetting.__table__, GeneratedReport.__table__, Hazard.__table__,
+                       Signalement.__table__, Vehicle.__table__]))
     Session = async_sessionmaker(engine, expire_on_commit=False)
     now = datetime.utcnow()
     async with Session() as s:
         for i, (lat, t) in enumerate([(4.02, "HARD_BRAKING"), (4.06, "SPEEDING"), (4.30, "SPEEDING")]):
             s.add(E(source="pytest", source_event_id=f"r{i}", event_type=t, occurred_at=now - timedelta(days=1),
                     latitude=lat, longitude=9.7001, grid_cell_id="c", road_name="N5", raw={}))
+        s.add(E(source="pytest", source_event_id="old", event_type="SPEEDING", occurred_at=now - timedelta(days=60),
+                latitude=9.30, longitude=13.40, grid_cell_id="far", road_name="N1", raw={}))      # far from LINE
+        for i, days in enumerate((2, 20, 200)):                 # potholes last seen 2, 20 and 200 days ago
+            seen = now - timedelta(days=days)
+            s.add(Hazard(id=f"hz{i}", number=i + 1, code=f"HZ-{i:06d}", type="pothole", status="active", latitude=4.05, radius_m=10.0,
+                         longitude=9.70, first_detected_at=seen, last_detected_at=seen, last_seen_at=seen))
         await s.commit()
     settings_service.clear_cache()
 
@@ -213,6 +332,25 @@ async def test_generate_list_download_delete(client):
 
     assert (await c.delete(f"/reports/{rep['id']}")).status_code == 204
     assert store == {} and (await c.get(f"/reports/{rep['id']}")).status_code == 404
+
+
+async def test_type_counts_follow_the_period(client):
+    """What the form announces next to each type is what the PDF will list for that period."""
+    c, _ = client
+
+    async def counts(query=""):
+        r = await c.get("/reports/types" + query)
+        assert r.status_code == 200, r.text
+        by = {x["key"]: x for x in r.json()}
+        return (by["hazards"]["total"], {o["value"]: o["count"] for o in by["hazards"]["types"]}["pothole"],
+                by["driver_behaviour"]["total"], {o["value"]: o["count"] for o in by["historical"]["types"]}["SPEEDING"])
+
+    assert await counts() == (3, 3, 4, 3) and await counts("?period=all") == (3, 3, 4, 3)
+    assert await counts("?period=30d") == (2, 2, 3, 2)
+    assert await counts("?period=7d") == (1, 1, 3, 2)
+    day = lambda n: (datetime.utcnow() - timedelta(days=n)).date().isoformat()          # noqa: E731
+    assert await counts(f"?date_from={day(70)}&date_to={day(10)}") == (1, 1, 1, 1)       # custom dates win
+    assert (await c.get("/reports/types?period=5d")).status_code == 422
 
 
 async def test_generate_needs_the_data_module_right(client):

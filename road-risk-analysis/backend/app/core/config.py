@@ -350,6 +350,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "dev-insecure-secret-change-me"
     # Base URL of the web console, used to build password-reset links.
     WEB_BASE_URL: str = "http://localhost:3000"      # public console address: e-mail and report links
+    # Public address of the image store (the read-only media host of the mobile app, e.g.
+    # https://media.<domain>): the image links of the PDF reports open the full picture there,
+    # without a session. Empty = the links open the item in the web console (sign-in needed).
+    MEDIA_PUBLIC_URL: str = ""
     # Base of the Google / Microsoft OAuth redirect URI when it must differ from WEB_BASE_URL:
     # Microsoft accepts plain http only for localhost, so a server without HTTPS connects its
     # drives once through an SSH tunnel (http://localhost:3000). Empty = WEB_BASE_URL.

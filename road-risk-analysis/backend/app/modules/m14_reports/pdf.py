@@ -1,7 +1,8 @@
 """
 PDF rendering of a report document (see collectors.py for the model) with
 reportlab: header / footer on every page, filters and KPIs, charts
-(reportlab.graphics), a schematic map of the path and the items, and tables
+(reportlab.graphics), a map of the path and the items (on the platform's
+background map when its tiles could be fetched - basemap.py - else schematic), and tables
 whose image cells show the WHOLE picture scaled down (aspect preserved, never
 cropped) with a clickable link to the full image in the web console.
 """
@@ -241,7 +242,12 @@ def chart(spec: dict) -> Drawing:
     return d
 
 
-# ── schematic map ────────────────────────────────────────────────────────────
+# ── map ──────────────────────────────────────────────────────────────────────
+
+MAP_H = 95 * mm                # schematic map
+MAP_H_BG = 112 * mm            # map drawn on a background map
+MAP_LEGEND_H = 10 * mm         # strip at the bottom: legend + scale bar
+
 
 def _nice_step(length_km: float) -> float:
     for s in (0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200):
@@ -250,30 +256,46 @@ def _nice_step(length_km: float) -> float:
     return 500
 
 
-def map_drawing(spec: dict, t, height: float = 95 * mm) -> Optional[Drawing]:
+def map_drawing(spec: dict, t, height: Optional[float] = None) -> Optional[Drawing]:
+    """The path, its km markers, the items, the legend and the scale bar. With `spec["basemap"]`
+    (basemap.Basemap) everything is placed with that picture's projection and the drawing has no
+    background of its own (MapFlowable paints the picture under it); without, a schematic map."""
     path = spec.get("path") or []
     pts = spec.get("points") or []
     coords = list(path) + [(p[0], p[1]) for p in pts]
     if not coords:
         return None
-    lats = [c[0] for c in coords]
-    lons = [c[1] for c in coords]
-    lat0, lat1, lon0, lon1 = min(lats), max(lats), min(lons), max(lons)
-    k = math.cos(math.radians((lat0 + lat1) / 2))
-    span_x = max((lon1 - lon0) * k, 1e-4)
-    span_y = max(lat1 - lat0, 1e-4)
+    bm = spec.get("basemap")
     pad = 10 * mm
-    legend_h = 10 * mm
-    w, h = CONTENT_W, height
-    scale = min((w - 2 * pad) / span_x, (h - 2 * pad - legend_h) / span_y)
-    ox = pad + ((w - 2 * pad) - span_x * scale) / 2
-    oy = legend_h + pad + ((h - 2 * pad - legend_h) - span_y * scale) / 2
-
-    def xy(lat, lon):
-        return ox + (lon - lon0) * k * scale, oy + (lat - lat0) * scale
-
+    legend_h = MAP_LEGEND_H
+    w, h = CONTENT_W, height or (MAP_H_BG if bm is not None else MAP_H)
     d = Drawing(w, h)
-    d.add(Rect(0, 0, w, h, fillColor=colors.HexColor("#f8fafc"), strokeColor=GRID, strokeWidth=0.6))
+    if bm is not None:
+        fx, fy = w / bm.view.width, h / bm.view.height
+
+        def xy(lat, lon):
+            px, py = bm.view.xy(lat, lon)
+            return px * fx, h - py * fy
+
+        km_per_unit = bm.view.m_per_px / fx / 1000.0            # km of ground per drawing unit
+        d.add(Rect(0, 0, w, legend_h, fillColor=colors.white, fillOpacity=0.88, strokeColor=None))
+        d.add(Rect(0, 0, w, h, fillColor=None, strokeColor=GRID, strokeWidth=0.6))
+    else:
+        lats = [c[0] for c in coords]
+        lons = [c[1] for c in coords]
+        lat0, lat1, lon0, lon1 = min(lats), max(lats), min(lons), max(lons)
+        k = math.cos(math.radians((lat0 + lat1) / 2))
+        span_x = max((lon1 - lon0) * k, 1e-4)
+        span_y = max(lat1 - lat0, 1e-4)
+        scale = min((w - 2 * pad) / span_x, (h - 2 * pad - legend_h) / span_y)
+        ox = pad + ((w - 2 * pad) - span_x * scale) / 2
+        oy = legend_h + pad + ((h - 2 * pad - legend_h) - span_y * scale) / 2
+
+        def xy(lat, lon):
+            return ox + (lon - lon0) * k * scale, oy + (lat - lat0) * scale
+
+        km_per_unit = 111.32 / scale if scale else 0.0
+        d.add(Rect(0, 0, w, h, fillColor=colors.HexColor("#f8fafc"), strokeColor=GRID, strokeWidth=0.6))
     if len(path) >= 2:
         flat = []
         step = max(1, len(path) // 1500)
@@ -289,7 +311,8 @@ def map_drawing(spec: dict, t, height: float = 95 * mm) -> Optional[Drawing]:
             lat, lon = geo.point_at_distance(path, cum, km * 1000)
             x, y = xy(lat, lon)
             d.add(Circle(x, y, 2.2, fillColor=colors.white, strokeColor=BRAND, strokeWidth=0.8))
-            d.add(String(x + 3, y + 3, f"{km:g} km", fontSize=6, fillColor=MUTED, fontName="Helvetica"))
+            d.add(String(x + 3, y + 3, f"{km:g} km", fontSize=6, fillColor=INK if bm is not None else MUTED,
+                         fontName="Helvetica-Bold" if bm is not None else "Helvetica"))
             km += km_step
         for (lat, lon), lab in ((path[0], "A"), (path[-1], "B")):
             x, y = xy(lat, lon)
@@ -310,14 +333,45 @@ def map_drawing(spec: dict, t, height: float = 95 * mm) -> Optional[Drawing]:
         txt = clean(label)[:26]
         d.add(String(x + 6, 3.5 * mm, txt, fontSize=6.5, fillColor=INK, fontName="Helvetica"))
         x += (len(txt) * 3.3 + 14)
-    km_w = (w - 2 * pad) / scale * 111.32 if scale else 0
+    km_w = (w - 2 * pad) * km_per_unit
     bar_km = _nice_step(km_w) if km_w else 0
     if bar_km:
-        bar_px = bar_km / 111.32 * scale
+        bar_px = bar_km / km_per_unit
         bx = w - pad - bar_px
         d.add(Line(bx, 4 * mm, bx + bar_px, 4 * mm, strokeColor=INK, strokeWidth=1))
         d.add(String(bx, 5.2 * mm, f"{bar_km:g} km", fontSize=6, fillColor=INK, fontName="Helvetica"))
     return d
+
+
+class MapFlowable(Flowable):
+    """A map drawing on its background picture (JPEG of basemap.py, same shape as the drawing)."""
+
+    def __init__(self, drawing: Drawing, jpeg: bytes):
+        super().__init__()
+        self.drawing, self.jpeg = drawing, jpeg
+
+    def wrap(self, aw, ah):
+        return self.drawing.width, self.drawing.height
+
+    def draw(self):
+        from reportlab.graphics import renderPDF
+        from reportlab.lib.utils import ImageReader
+        self.canv.drawImage(ImageReader(io.BytesIO(self.jpeg)), 0, 0, self.drawing.width, self.drawing.height)
+        renderPDF.draw(self.drawing, self.canv, 0, 0)
+
+
+def map_block(spec: dict, t) -> List[Flowable]:
+    """[the map, its note] - on the background map when the document carries one."""
+    drawing = map_drawing(spec, t)
+    if drawing is None:
+        return []
+    bm = spec.get("basemap")
+    if bm is None:
+        return [drawing, Paragraph(para_text(t("map_path_note") if spec.get("path") else t("map_note")), S_SMALL)]
+    note = t("map_path_note_bg") if spec.get("path") else t("map_note_bg")
+    if bm.attribution:
+        note += f" {t('map_background')} {bm.attribution}"
+    return [MapFlowable(drawing, bm.jpeg), Paragraph(para_text(note), S_SMALL)]
 
 
 # ── document ─────────────────────────────────────────────────────────────────
@@ -356,11 +410,9 @@ def render(doc_model: dict, *, t, report_id: str, generated_at: datetime, genera
         story += [Paragraph(para_text(t("summary")), S_H2), kpi_row(doc_model["kpis"])]
     m = doc_model.get("map")
     if m:
-        drawing = map_drawing(m, t)
-        if drawing is not None:
-            story += [KeepTogether([Paragraph(para_text(t("map")), S_H2), drawing,
-                                    Paragraph(para_text(t("map_path_note") if m.get("path") else t("map_note")),
-                                              S_SMALL)])]
+        block = map_block(m, t)
+        if block:
+            story += [KeepTogether([Paragraph(para_text(t("map")), S_H2), *block])]
     for b in doc_model.get("blocks", []):
         kind = b["kind"]
         if kind == "heading":

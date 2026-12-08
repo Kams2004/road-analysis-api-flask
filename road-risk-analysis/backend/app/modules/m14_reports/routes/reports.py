@@ -25,7 +25,7 @@ from app.core.config import settings
 from app.core.db.session import get_db
 from app.modules.m09_exception_patterns.analytics import resolve_window
 from app.modules.m09_exception_patterns.settings import EXCEPTION_TYPES
-from app.modules.m14_reports import collectors, pathfilter, pdf
+from app.modules.m14_reports import basemap, collectors, pathfilter, pdf
 from app.modules.m14_reports.i18n import translator
 from app.modules.m14_reports.models.report import GeneratedReport
 
@@ -133,7 +133,7 @@ class ReportListOut(BaseModel):
 class TypeOption(BaseModel):
     """One selectable type."""
     value: str = Field(..., description="Value to send in `types`.")
-    count: Optional[int] = Field(None, description="Items of this type currently stored.")
+    count: Optional[int] = Field(None, description="Items of this type stored in the requested period.")
 
 
 class ReportTypeOut(BaseModel):
@@ -145,7 +145,7 @@ class ReportTypeOut(BaseModel):
     statuses: List[str] = Field(..., description="Values for the `statuses` filter.")
     supports_path: bool = Field(..., description="The path filter applies.")
     supports_town: bool = Field(..., description="The town filter applies.")
-    total: Optional[int] = Field(None, description="Items currently stored.")
+    total: Optional[int] = Field(None, description="Items stored in the requested period.")
 
 
 class SectionOut(BaseModel):
@@ -184,7 +184,7 @@ def _lang(principal: Principal, wanted: Optional[str]) -> str:
     return getattr(lang, "value", lang) or "en"
 
 
-async def _type_options(db: AsyncSession) -> Dict[str, Tuple[List[TypeOption], Optional[int]]]:
+async def _type_options(db: AsyncSession, window=None) -> Dict[str, Tuple[List[TypeOption], Optional[int]]]:
     from app.modules.m06_hazards.models.hazard import PUBLIC_STATUSES, Hazard
     from app.modules.m08_historical.domain import HistoricalEventType
     from app.modules.m08_historical.models.historical_event import HistoricalEventRecord as E
@@ -194,11 +194,23 @@ async def _type_options(db: AsyncSession) -> Dict[str, Tuple[List[TypeOption], O
     async def counts(stmt) -> Dict[str, int]:
         return {getattr(k, "value", k): n for k, n in (await db.execute(stmt)).all()}
 
-    hz = await counts(select(Hazard.type, func.count()).where(Hazard.status.in_(PUBLIC_STATUSES)).group_by(Hazard.type))
+    # Same period rule as each report (collectors.gather_*): what the counts announce is what the PDF lists.
+    start, end = (window.start, window.end) if window is not None else (None, None)
+
+    def within(stmt, column, first=None):
+        if start is not None:
+            stmt = stmt.where(column >= start)
+        if end is not None:
+            stmt = stmt.where((first if first is not None else column) < end)
+        return stmt
+
+    hz = await counts(within(select(Hazard.type, func.count()).where(Hazard.status.in_(PUBLIC_STATUSES)),
+                             func.coalesce(Hazard.last_seen_at, Hazard.last_detected_at, Hazard.created_at),
+                             func.coalesce(Hazard.first_detected_at, Hazard.created_at)).group_by(Hazard.type))
     known_hz = ["pothole", "speed_bump", "traffic_sign", "parked_vehicle"]
-    sg = await counts(select(Signalement.type, func.count()).where(Signalement.merged_into_id.is_(None))
-                      .group_by(Signalement.type))
-    ev = await counts(select(E.event_type, func.count()).group_by(E.event_type))
+    sg = await counts(within(select(Signalement.type, func.count()).where(Signalement.merged_into_id.is_(None)),
+                             Signalement.reported_at).group_by(Signalement.type))
+    ev = await counts(within(select(E.event_type, func.count()), E.occurred_at).group_by(E.event_type))
     vehicles = (await db.execute(select(func.count()).select_from(Vehicle))).scalar_one()
     opt = lambda values, c: [TypeOption(value=v, count=c.get(v, 0)) for v in values]
     return {
@@ -213,6 +225,23 @@ async def _type_options(db: AsyncSession) -> Dict[str, Tuple[List[TypeOption], O
 _STATUSES = {"hazards": ["active", "resolved"], "community": ["actif", "annule", "rejete"]}
 
 
+async def _basemap(db: AsyncSession, principal: Principal, spec: dict):
+    """Background of the report's map: the base map this user sees in the console (their own provider
+    preference, else the platform default - Settings → Platform → Maps). None (schematic map) when the
+    tiles cannot be fetched from the server."""
+    try:
+        from app.modules.m03_maps.map_tiles import resolve_tiles
+        cfg = await settings_service.get_section(db, "maps")
+        user = getattr(principal, "user", None)
+        tiles = await resolve_tiles(cfg, user.map_provider.value if user is not None else None)
+        return await basemap.build(spec, tiles.tile_urls, provider=tiles.provider, attribution=tiles.attribution,
+                                   max_zoom=tiles.max_zoom, aspect=pdf.MAP_H_BG / pdf.CONTENT_W,
+                                   bottom_share=pdf.MAP_LEGEND_H / pdf.MAP_H_BG)
+    except Exception:
+        logger.exception("report basemap unavailable - schematic map kept")
+        return None
+
+
 async def _get(db: AsyncSession, report_id: str) -> GeneratedReport:
     row = await db.get(GeneratedReport, report_id)
     if row is None:
@@ -222,10 +251,24 @@ async def _get(db: AsyncSession, report_id: str) -> GeneratedReport:
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
-@router.get("/types", response_model=List[ReportTypeOut], summary="List report types and their filter options")
-async def report_types(db: AsyncSession = Depends(get_db), principal: Principal = Depends(get_principal)):
-    """The five report types, the values of their `types` / `statuses` filters (with stored counts) and whether the caller may generate each."""
-    opts = await _type_options(db)
+@router.get("/types", response_model=List[ReportTypeOut], summary="List report types and their filter options",
+            responses=errors(legacy(422, "Unknown period '5d' — expected 7d, 30d, 90d, 12m or all",
+                                    summary="unknown period")))
+async def report_types(period: Optional[str] = Query(None, description=(
+                           "Count only the items of this period: `7d`, `30d`, `90d`, `12m` or `all` (default). "
+                           "Ignored with dates.")),
+                       date_from: Optional[date] = Query(None, description="First day (inclusive, UTC)."),
+                       date_to: Optional[date] = Query(None, description="Last day (inclusive, UTC)."),
+                       db: AsyncSession = Depends(get_db), principal: Principal = Depends(get_principal)):
+    """The five report types, the values of their `types` / `statuses` filters with their counts and whether
+    the caller may generate each. The counts follow the period (`period` or `date_from` / `date_to`, same
+    rule as the report itself: hazards seen in the period, community reports / events dated in it), so the
+    form announces what the PDF will list; the registered units of `collision` have no period."""
+    try:
+        window = resolve_window(period, date_from, date_to, datetime.utcnow(), "all")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    opts = await _type_options(db, window)
     return [ReportTypeOut(key=k, module=collectors.DATA_MODULE[k], allowed=_can(principal, collectors.DATA_MODULE[k]),
                           types=opts[k][0], statuses=_STATUSES.get(k, []), total=opts[k][1],
                           supports_path=k != "collision", supports_town=k in ("hazards", "community"))
@@ -263,8 +306,9 @@ async def generate_report(body: ReportIn, db: AsyncSession = Depends(get_db),
     Builds the PDF server-side and stores it (MinIO bucket `reports`) for later download. Filters:
     `types` (multi), `statuses`, period, cluster zone / town, and a **path** — a road section, a
     from → to pair (driving route through OSRM) or a polyline — keeping only items within
-    `corridor_m` of it, listed in path order with their distance along the path (km) and drawn on a
-    schematic map. Images are previews of the whole picture (never cropped) linking to the full image
+    `corridor_m` of it, listed in path order with their distance along the path (km) and drawn on the
+    map (on the base map of the console when its tiles can be fetched, else schematic). Images are previews of the whole picture (never cropped) linking to the full image:
+    the picture itself on the public media host (`MEDIA_PUBLIC_URL`, no session needed), else the item
     in the web console.
     """
     module = collectors.DATA_MODULE[body.report_type]
@@ -303,10 +347,14 @@ async def generate_report(body: ReportIn, db: AsyncSession = Depends(get_db),
     ctx = collectors.Ctx(report_type=body.report_type, t=t, window=window, types=list(body.types),
                          statuses=list(body.statuses), zone=zone, town=(body.town or "").strip() or None,
                          path=path, include_images=body.include_images, max_images=body.max_images,
-                         web_base=settings.WEB_BASE_URL, lang=lang, generated_by=actor, now=now)
+                         web_base=settings.WEB_BASE_URL, media_base=settings.MEDIA_PUBLIC_URL,
+                         public_buckets=(settings.MINIO_BUCKET_DETECTIONS, settings.MINIO_BUCKET_SIGNALEMENTS),
+                         lang=lang, generated_by=actor, now=now)
     data = await collectors.GATHER[body.report_type](db, ctx)
     title = body.title or (data["title"] + (f" - {path.name}" if path else ""))
     data["title"] = title
+    if data.get("map"):
+        data["map"]["basemap"] = await _basemap(db, principal, data["map"])
 
     row = GeneratedReport(report_type=body.report_type, title=title, created_by=actor, created_at=now)
     db.add(row)
