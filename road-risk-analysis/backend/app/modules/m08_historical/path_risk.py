@@ -60,6 +60,7 @@ class _Unit:
     events: int = 0
     by_type: Dict[str, int] = field(default_factory=lambda: defaultdict(int))
     hazards: Dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    by_severity: Dict[str, int] = field(default_factory=lambda: defaultdict(int))
     cells: Dict[str, list] = field(default_factory=dict)       # cell → [weighted points, metres along, events]
 
 
@@ -105,15 +106,24 @@ class PathIndex:
         return [(round(a, 6), round(b, 6)) for a, b in pts]
 
 
-def event_weight(r, cfg, now: datetime) -> float:
+SEVERITY_RANK = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
+ZONE_MIN_M = 150.0       # a zone drawn on the map is at least this long (one grid cell)
+
+
+def severity_of(r, cfg) -> str:
+    from app.modules.m09_exception_patterns.analytics import normalize_severity
+    sev = normalize_severity(r, cfg)
+    return sev if sev in SEVERITY_RANK else "unknown"
+
+
+def event_weight(r, cfg, now: datetime, severity: Optional[str] = None) -> float:
     from app.modules.m08_historical.domain import HistoricalEventType
     from app.modules.m08_historical.historical_service import _EVENT_TYPE_WEIGHT, recency
-    from app.modules.m09_exception_patterns.analytics import normalize_severity
     try:
         w = _EVENT_TYPE_WEIGHT[HistoricalEventType(r.event_type)]
     except (KeyError, ValueError):
         w = 0.5
-    return w * cfg.multiplier(normalize_severity(r, cfg)) * recency(
+    return w * cfg.multiplier(severity or severity_of(r, cfg)) * recency(
         r.occurred_at, now, settings.HISTORICAL_RISK_HALF_LIFE_DAYS)
 
 
@@ -127,17 +137,33 @@ def score_path(index: PathIndex, events: Sequence[Located], hazards: Sequence[Lo
     pick = (lambda m: min(n - 1, int(m / step))) if step > 0 else (lambda m: 0)
     sat = settings.HISTORICAL_RISK_SATURATION_WEIGHT
 
+    # exception zones: the events of one 150 m cell, where they happened along the path, how many, how bad
+    zones: Dict[str, dict] = {}
     for e in events:
         u = units[pick(e.along_m)]
         r = e.item
-        w = event_weight(r, cfg, now)
+        sev = severity_of(r, cfg)
+        w = event_weight(r, cfg, now, sev)
         u.points += w
         u.events += 1
         u.by_type[r.event_type] += 1
+        u.by_severity[sev] += 1
         c = u.cells.setdefault(r.grid_cell_id, [0.0, e.along_m, 0])
         c[0] += w
         c[2] += 1
         c[1] = min(c[1], e.along_m)
+        z = zones.get(r.grid_cell_id)
+        if z is None:
+            z = zones[r.grid_cell_id] = {"grid_cell_id": r.grid_cell_id, "_lo": e.along_m, "_hi": e.along_m,
+                                         "events": 0, "points": 0.0, "by_type": defaultdict(int),
+                                         "by_severity": defaultdict(int), "severity": "unknown"}
+        z["_lo"], z["_hi"] = min(z["_lo"], e.along_m), max(z["_hi"], e.along_m)
+        z["events"] += 1
+        z["points"] += w
+        z["by_type"][r.event_type] += 1
+        z["by_severity"][sev] += 1
+        if SEVERITY_RANK[sev] > SEVERITY_RANK[z["severity"]]:
+            z["severity"] = sev
     hz_out = []
     for h in hazards:
         typ, code, lat, lon = h.item
@@ -181,21 +207,35 @@ def score_path(index: PathIndex, events: Sequence[Located], hazards: Sequence[Lo
         us = s.pop("_units")
         km = (s["end_m"] - s["start_m"]) / 1000
         by_type: Dict[str, int] = defaultdict(int)
+        by_sev: Dict[str, int] = defaultdict(int)
         hz: Dict[str, int] = defaultdict(int)
         for u, *_ in us:
             for k, v in u.by_type.items():
                 by_type[k] += v
+            for k, v in u.by_severity.items():
+                by_sev[k] += v
             for k, v in u.hazards.items():
                 hz[k] += v
         top = max(us, key=lambda x: x[1])
         out_sections.append({
             "index": i, "from_km": round(s["start_m"] / 1000, 2), "to_km": round(s["end_m"] / 1000, 2),
             "length_km": round(km, 2), "score": round(top[1], 4), "level": s["level"], "has_data": s["has_data"],
-            "events": sum(u.events for u, *_ in us), "events_by_type": dict(by_type), "hazards": dict(hz),
+            "events": sum(u.events for u, *_ in us), "events_by_type": dict(by_type), "events_by_severity": dict(by_sev), "hazards": dict(hz),
             "black_spots": sum(1 for u, *_ in us for w, *_ in u.cells.values() if min(1.0, w / sat) >= HOTSPOT_SCORE),
             "density_score": round(max(x[2] for x in us), 4), "hotspot_score": round(max(x[3] for x in us), 4),
             "geometry": index.slice(s["start_m"], s["end_m"]),
         })
+
+    zone_out = []
+    for z in zones.values():
+        lo, hi = z.pop("_lo"), z.pop("_hi")
+        mid, half = (lo + hi) / 2, max(hi - lo, ZONE_MIN_M) / 2
+        a, b = max(0.0, mid - half), min(length, mid + half)
+        zone_out.append({**z, "by_type": dict(z["by_type"]), "by_severity": dict(z["by_severity"]),
+                         "points": round(z["points"], 3), "score": round(min(1.0, z["points"] / sat), 4),
+                         "km": round(mid / 1000, 2), "from_km": round(a / 1000, 3), "to_km": round(b / 1000, 3),
+                         "geometry": index.slice(a, b) if b > a else []})
+    zone_out.sort(key=lambda z: z["km"])
 
     total_km = length / 1000
     weighted = sum(s["level"] * s["length_km"] for s in out_sections)
@@ -207,7 +247,7 @@ def score_path(index: PathIndex, events: Sequence[Located], hazards: Sequence[Lo
         "events": sum(s["events"] for s in out_sections), "hazards": len(hz_out),
         "black_spots": len(hotspots), "km_without_data": round(sum(s["length_km"] for s in out_sections
                                                                      if not s["has_data"]), 2),
-        "sections": out_sections, "hotspots": hotspots, "hazard_list": hz_out,
+        "sections": out_sections, "hotspots": hotspots, "hazard_list": hz_out, "zones": zone_out,
     }
 
 

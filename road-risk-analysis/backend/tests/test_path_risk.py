@@ -154,3 +154,20 @@ def test_path_risk_is_a_read_for_permissions():
     app.openapi_schema = None
     op = app.openapi()["paths"]["/historical/risk/path"]["post"]
     assert op["x-permission"] == "historical:view" and op["x-api-key"] is True
+
+
+def test_exception_zones_count_and_worst_severity_per_cell():
+    idx = _index()
+    rows = [_event(4.0101, severity="low"), _event(4.0102, severity="high"), _event(4.0103, severity="medium"),
+            _event(4.03, typ="SPEEDING", severity="medium")]
+    out = P.score_path(idx, _located(idx, rows), [], CFG, NOW)
+    zones = out["zones"]
+    assert [z["events"] for z in zones] == [3, 1]                     # same cell → one zone, by km
+    first = zones[0]
+    assert first["severity"] == "high" and first["by_severity"] == {"low": 1, "high": 1, "medium": 1}
+    assert first["by_type"] == {"HARD_BRAKING": 3}
+    assert first["to_km"] - first["from_km"] >= 0.149                # drawn at least one cell long
+    assert len(first["geometry"]) >= 2
+    assert zones[1]["severity"] == "medium"
+    sec = out["sections"]
+    assert sum(sum(s["events_by_severity"].values()) for s in sec) == 4

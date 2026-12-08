@@ -131,6 +131,8 @@ class PathSectionOut(BaseModel):
     has_data: bool = Field(..., description="False: no exception or hazard there — no data, not evidence of safety.")
     events: int = Field(..., description="Fleet exceptions in the section.")
     events_by_type: Dict[str, int] = Field(..., description="Exceptions per type.")
+    events_by_severity: Dict[str, int] = Field(default_factory=dict, description=(
+        "Exceptions per normalised severity: low, medium, high, unknown."))
     hazards: Dict[str, int] = Field(..., description="Validated hazards per type.")
     black_spots: int = Field(..., description="150 m cells scoring ≥ 50 % in the section.")
     density_score: float = Field(..., description="Highest weighted-points-per-km score of its units (0–1).")
@@ -147,6 +149,21 @@ class PathHotspotOut(BaseModel):
     score: float = Field(..., description="Cell score (0–1).")
     events: int
     place: Optional[str] = None
+
+
+class PathZoneOut(BaseModel):
+    """Where fleet exceptions happened on the path: the events of one 150 m cell."""
+    grid_cell_id: str
+    km: float = Field(..., description="Km from the path start (middle of the zone).")
+    from_km: float
+    to_km: float
+    events: int = Field(..., description="How many exceptions happened in this zone.")
+    points: float = Field(..., description="Weighted points (type × severity × recency).")
+    score: float = Field(..., description="Zone score (0–1): points over the saturation weight.")
+    severity: str = Field(..., description="Worst normalised severity seen there: low, medium, high or unknown.")
+    by_type: Dict[str, int]
+    by_severity: Dict[str, int]
+    geometry: List[Tuple[float, float]] = Field(..., description="The path along the zone `[lat, lon]`.")
 
 
 class PathHazardOut(BaseModel):
@@ -174,6 +191,8 @@ class PathRiskOut(BaseModel):
     sections: List[PathSectionOut]
     hotspots: List[PathHotspotOut]
     hazard_list: List[PathHazardOut]
+    zones: List[PathZoneOut] = Field(default_factory=list, description=(
+        "Exception zones along the path (150 m cells with at least one exception), by km."))
 
 
 @router.post("/risk/path", response_model=PathRiskOut, summary="Analyse the risk along a path, section by section",
