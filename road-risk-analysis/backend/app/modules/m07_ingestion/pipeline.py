@@ -80,6 +80,16 @@ Creation rules (RRAP-06-007/012/013, see app.modules.m06_hazards.detection_workf
 
 Geo-dedup (applied to finished tracks): a detection within the clustering
 radius of a prior detection of the same detector in the job is suppressed.
+Potholes (videos with a GPS fix): the finished tracks of one stretch of road —
+within that radius of the first one — are held until the vehicle has left the
+stretch (STRETCH_CLOSE_FACTOR radii away, or STRETCH_MAX_HOLD_S), then the best
+of them is stored (static_check.stretch_rank: confidence × size), not the first
+that finished; the others are counted in the job event (`same_stretch`).
+Size in the picture: a pothole (not a degraded stretch) whose closest clear view is narrower
+than ai_validation.pothole_min_width_ratio of the picture is not stored (`too_small`). A sign is
+kept from its NEAREST whole view (static_check.sign_view_score — the crop its class is read
+from), and not at all when even that view is smaller than ai_validation.sign_min_side_ratio
+of the frame height (`too_far`; traffic lights are not concerned).
 The radius is the global Cluster Configuration resolved at the new
 detection's position for its type (app.modules.m06_hazards.clustering: zone →
 urban/rural profile → per-type value). Falls back to pixel-distance when
@@ -170,6 +180,13 @@ def _weights_version(p: Path) -> str:
 def _card_label(key: str) -> Optional[str]:
     card = _model_cards.get(key)
     return card.label if card is not None else None
+
+
+def _detector_conf(key: str) -> float:
+    """Confidence from which a detector's boxes are read: its card's `min_confidence`, else CONF_THRESHOLD."""
+    card = _model_cards.get(key)
+    value = getattr(card, "min_confidence", None) if card is not None else None
+    return float(value) if value is not None else settings.CONF_THRESHOLD
 
 
 def _load_one(key: str, path: Optional[str]) -> None:
@@ -263,8 +280,23 @@ def _predict_kwargs(key: str) -> dict:
     return {"imgsz": card.imgsz} if card is not None and card.imgsz else {}
 
 
+# Classes of a crop classifier that confirm the type: a pothole classifier trained with the
+# degraded_road class confirms road damage with either of them (the detector names the subtype).
+VERIFIER_POSITIVE = {"pothole": ("pothole", "degraded_road")}
+GROUND_KEYS = ("pothole", "speedbump")
+DEGRADED_ROAD = "degraded_road"      # second class of the pothole detector → detection subtype
+
+
+def _positive_indexes(model, det_type: str) -> list[int]:
+    names = getattr(model, "names", None) or {}
+    items = names.items() if isinstance(names, dict) else enumerate(names)
+    want = VERIFIER_POSITIVE.get(det_type, (det_type,))
+    return [int(i) for i, n in items if str(n).lower() in want]
+
+
 def _verify(det_type: str, frame: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> Optional[float]:
-    """Second stage: P(det_type) of the crop classifier, None when there is none."""
+    """Second stage: P(det_type) of the crop classifier (sum over VERIFIER_POSITIVE), None when
+    there is none."""
     key = model_registry.VERIFIER_FOR_TYPE.get(det_type)
     model = _models.get(key) if key else None
     if model is None:
@@ -277,8 +309,8 @@ def _verify(det_type: str, frame: np.ndarray, x1: int, y1: int, x2: int, y2: int
     try:
         imgsz = (card.imgsz if card and card.imgsz else model_registry.DEFAULT_CLASSIFIER_IMGSZ)
         result = model(crop, imgsz=imgsz, verbose=False)[0]
-        idx = _positive_index(model, det_type)
-        return round(float(result.probs.data[idx].item()), 4) if idx is not None else None
+        idx = _positive_indexes(model, det_type)
+        return round(min(1.0, sum(float(result.probs.data[i].item()) for i in idx)), 4) if idx else None
     except Exception as exc:
         logger.warning(f"Classifier {key} failed on a crop: {exc}")
         return None
@@ -573,6 +605,11 @@ class _JobContext:
         self.neighbours: Optional["_NeighbourFrames"] = None
         self.cabin: Optional[cabin_mask.CabinMask] = None     # the recording vehicle's own parts
         self.frame_vehicles: tuple[int, list] = (-1, [])      # (frame, vehicle boxes) of the last vehicles run
+        self.road_user_class_ids: Optional[list[int]] = None  # person / rider / vehicle classes of the vehicles model
+        self.ground_done: dict[str, list] = {}                # key → (first, last sighting) of the last ground tracks
+        self.ground_pending: list = []       # finished pothole tracks waiting for the camera calibration
+        self.stretch: Optional["_Stretch"] = None            # potholes of the stretch of road being driven
+        self.calibrating = False             # the vehicles model runs on this job's frames (calibration can come)
 
     def read_osd(self, frame: np.ndarray, frame_num: int, voter: GpsVoter) -> OSDData:
         """OSD of a processed frame (job reader, neighbour frames for unreadable overlays)."""
@@ -762,6 +799,14 @@ class _Stats:
         self.osd_text_masked: dict[str, int] = {}       # pothole / sign / bump boxes on the dashcam text
         self.cabin_masked: dict[str, int] = {}          # boxes on the recording vehicle (dashboard, ornaments…)
         self.on_vehicle: dict[str, int] = {}            # pothole / bump boxes on another vehicle
+        self.on_road_user: dict[str, int] = {}          # kept picture: box on a person / rider / vehicle
+        self.too_far: dict[str, int] = {}               # potholes too far to be judged
+        self.same_object: dict[str, int] = {}           # same pothole / bump found again right after
+        self.too_small: dict[str, int] = {}             # potholes narrower than the minimum width
+        self.same_stretch: dict[str, int] = {}          # potholes of a stretch already represented by another
+        self.ground_scale: Optional[dict] = None        # camera calibration the sizes were measured with
+        self.weak_lights = 0                            # traffic lights under the confidence floor
+        self.oversized_signs = 0                        # sign boxes too large to be a sign
         self.cabin_coverage: Optional[float] = None     # share of the frame masked (None = no mask)
 
     def verdict(self, verdict: str) -> None:
@@ -778,6 +823,22 @@ class _Stats:
             out.update(boxes_on_cabin=dict(self.cabin_masked))
         if self.on_vehicle:
             out.update(boxes_on_vehicles=dict(self.on_vehicle))
+        if self.on_road_user:
+            out.update(boxes_on_road_users=dict(self.on_road_user))
+        if self.too_far:
+            out.update(too_far=dict(self.too_far))
+        if self.too_small:
+            out.update(too_small=dict(self.too_small))
+        if self.same_object:
+            out.update(same_object_again=dict(self.same_object))
+        if self.same_stretch:
+            out.update(same_stretch=dict(self.same_stretch))
+        if self.ground_scale:
+            out.update(ground_scale=dict(self.ground_scale))
+        if self.weak_lights:
+            out.update(weak_traffic_lights=self.weak_lights)
+        if self.oversized_signs:
+            out.update(oversized_sign_boxes=self.oversized_signs)
         if self.vehicle_verdicts or self.vehicle_masked:
             out.update(vehicle_verdicts=dict(self.vehicle_verdicts), vehicle_boxes_masked=self.vehicle_masked)
         return out
@@ -840,7 +901,13 @@ async def process_source(
     pvs: ParkedVehicleSettings = await get_section(db, "parked_vehicle")  # type: ignore[assignment]
     ctx = _JobContext(job, source_path, fps, rules, await hazard_service.load_context(db),
                       _policy_for_job(ai, rules, pvs), ai=ai, pvs=pvs)
+    if ai.ignore_boxes_on_road_users and pv.MODEL_KEY not in _models:
+        try:
+            await asyncio.to_thread(_load_models, [pv.MODEL_KEY])
+        except Exception as exc:                      # the rule is then skipped
+            logger.warning(f"[Job {job.id}] vehicles model not loaded for the road-user rule: {exc}")
     if pv.MODEL_KEY in _models:
+        ctx.road_user_class_ids = _vehicle_class_ids(_models[pv.MODEL_KEY], [*pvs.vehicle_classes, *ROAD_USER_CLASSES])
         ctx.vehicle_class_ids = _vehicle_class_ids(_models[pv.MODEL_KEY], pvs.vehicle_classes)
         if not ctx.vehicle_class_ids:
             logger.warning(f"[Job {job.id}] vehicles model has none of the classes {pvs.vehicle_classes} "
@@ -891,6 +958,8 @@ async def process_source(
         logger.info(f"[Job {job.id}] CANCELLED at frame {frame_num}/{total} — {stats.count} detections kept")
         return "cancelled"
 
+    await db.commit()                     # the job's figures are saved before the road analysis (own commits)
+    await _road_analysis(db, job, source_path, heartbeat)
     job_service.delete_media(job)
     if Path(source_path).exists():
         Path(source_path).unlink(missing_ok=True)
@@ -904,6 +973,26 @@ async def process_source(
     logger.info(f"[Job {job.id}] DONE — {stats.count} detections in {frame_num} frames"
                 + (f" — vehicle verdicts {stats.vehicle_verdicts}" if stats.vehicle_verdicts else ""))
     return "done"
+
+
+async def _road_analysis(db, job, source_path: str, heartbeat=None) -> None:
+    """Road analysis of the journey (ARR module): bends, series, bridge after a bend, pictures —
+    while the video file is still here. Its own status is kept (road_runs); a failure there never
+    fails the job."""
+    try:
+        from app.modules.m15_road_risk import road_service
+        if not await road_service.wanted(db, job.id):
+            return
+        if heartbeat:
+            heartbeat()
+        run = await road_service.run_for_job(db, job, source_path if Path(source_path).exists() else None)
+        logger.info(f"[Job {job.id}] Road analysis {run.status}: {run.counts or run.error}")
+    except Exception:
+        logger.exception(f"[Job {job.id}] road analysis could not run")
+        try:
+            await db.rollback()
+        except Exception:
+            pass
 
 
 async def _sync_training_data(db, job_id: str) -> None:
@@ -934,6 +1023,129 @@ def _vehicle_class_ids(model, wanted: list[str]) -> list[int]:
     return sorted(int(i) for i, n in items if str(n).lower() in want)
 
 
+ROAD_USER_CLASSES = ("person", "bicycle", "motorcycle", "car", "bus", "truck")
+
+
+def _on_road_user(ctx: "_JobContext", key: str, frame: np.ndarray, box) -> bool:
+    """The kept picture shows the box on a person, a rider or a vehicle
+    (ai_validation.ignore_boxes_on_road_users, static_check.on_road_user)."""
+    model = _models.get(pv.MODEL_KEY)
+    if not ctx.ai.ignore_boxes_on_road_users or model is None or not ctx.road_user_class_ids:
+        return False
+    try:
+        res = model(frame, conf=ctx.ai.road_user_confidence, iou=settings.IOU_THRESHOLD,
+                    classes=ctx.road_user_class_ids, verbose=False, **_predict_kwargs(pv.MODEL_KEY))[0]
+    except Exception as exc:
+        logger.warning(f"[Job {ctx.job.id}] road-user check failed: {exc}")
+        return False
+    h, w = frame.shape[:2]
+    users = []
+    for b in res.boxes:
+        ub = tuple(map(int, b.xyxy[0].tolist()))
+        if not _on_cabin(ctx, ub, w, h):              # our own bonnet seen as a "car" hides nothing
+            users.append(ub)
+    return static_check.on_road_user(box, users, ground=key in GROUND_KEYS)
+
+
+def _ground_camera(ctx: "_JobContext", osd) -> Optional[tuple]:
+    """(camera calibration, "profile" | "auto") good enough to measure objects on the road: the
+    vehicle's measured camera profile, else the video's self-calibration once it rests on
+    ai_validation.pothole_size_min_car_boxes car boxes. None until then."""
+    vid, layout = getattr(osd, "vehicle_id", None), getattr(osd, "layout", None)
+    if vid and vid in ctx.pv.camera_profiles:
+        return pv.camera(ctx.pv, vid, layout), "profile"
+    fit = ctx.horizon.fit() if ctx.pv.auto_calibrate else None
+    if fit is None or len(ctx.horizon.h) < ctx.ai.pothole_size_min_car_boxes:
+        return None
+    return pv.camera(ctx.pv, vid, layout, fit), "auto"
+
+
+def _pothole_size(ctx: "_JobContext", best: "_Best") -> Optional[dict]:
+    """Measured size of a pothole box (static_check.ground_size) — None without a calibration."""
+    found = _ground_camera(ctx, best.osd)
+    if found is None:
+        return None
+    cam, source = found
+    h, w = best.frame.shape[:2]
+    size = static_check.ground_size(best.box, w, h, cam.horizon_y, cam.camera_height_m,
+                                    pv_geo.display_aspect(w, h, cam))
+    if size is None:
+        return None
+    return {"width_m": round(size[0], 2), "cm_per_px": round(size[1], 2), "calibration": source,
+            "horizon_y": round(cam.horizon_y, 3), "camera_height_m": round(cam.camera_height_m, 2)}
+
+
+MAX_PENDING_GROUND_TRACKS = 60    # finished pothole tracks held back while the camera self-calibrates
+
+
+def _pothole_batch(ctx: "_JobContext", done: list, final: bool = False) -> list:
+    """Finished pothole tracks to store now. While the camera calibration of the video is not
+    there yet (the size / distance rules need it) they wait — at most MAX_PENDING_GROUND_TRACKS,
+    and all of them at the end of the media; order kept."""
+    ai = ctx.ai
+    probe = ctx.ground_pending or done
+    if (not final and probe and ctx.calibrating and (ai.pothole_min_width_m > 0 or ai.pothole_max_cm_per_px > 0)
+            and _ground_camera(ctx, probe[0].best.osd) is None
+            and len(ctx.ground_pending) + len(done) <= MAX_PENDING_GROUND_TRACKS):
+        ctx.ground_pending.extend(done)
+        return []
+    batch, ctx.ground_pending = [*ctx.ground_pending, *done], []
+    return batch
+
+
+def _ground_gate(ctx: "_JobContext", key: str, track: static_check.Track, frame: np.ndarray, stats: "_Stats",
+                 size: Optional[dict] = None) -> bool:
+    """False when a finished pothole / bump track is not kept: too far to be judged or too small
+    (_ground_judgeable), or the object of a track that has just ended, found again (_seen_again)."""
+    return _ground_judgeable(ctx, key, track, frame, stats, size) and not _seen_again(ctx, key, track, frame, stats)
+
+
+def _ground_judgeable(ctx: "_JobContext", key: str, track: static_check.Track, frame: np.ndarray, stats: "_Stats",
+                      size: Optional[dict] = None) -> bool:
+    """False for a pothole too far to be judged or too small — measured with the camera calibration
+    when there is one (`size`), else the fixed lines of static_check.too_far."""
+    ai, best = ctx.ai, track.best
+    h, w = frame.shape[:2]
+    if key == "pothole":
+        if getattr(best, "cls", None) != DEGRADED_ROAD and static_check.ground_too_narrow(
+                best.box, w, ai.pothole_min_width_ratio):
+            stats.too_small[key] = stats.too_small.get(key, 0) + 1
+            return False
+        if size is not None:
+            # a degraded stretch is a surface, not a hole: only the distance rule applies to it
+            why = static_check.ground_size_reject(
+                size["width_m"], size["cm_per_px"],
+                0.0 if getattr(best, "cls", None) == DEGRADED_ROAD else ai.pothole_min_width_m, ai.pothole_max_cm_per_px)
+            if why is None and static_check.too_far(best.box, h, 0.0, ai.pothole_min_height_ratio):
+                why = ("too_far", "box too flat")
+            if why is not None:
+                bucket = stats.too_small if why[0] == "too_small" else stats.too_far
+                bucket[key] = bucket.get(key, 0) + 1
+                return False
+        elif static_check.too_far(best.box, h, ai.pothole_min_bottom_ratio, ai.pothole_min_height_ratio):
+            stats.too_far[key] = stats.too_far.get(key, 0) + 1
+            return False
+    return True
+
+
+def _seen_again(ctx: "_JobContext", key: str, track: static_check.Track, frame: np.ndarray, stats: "_Stats",
+                drop: bool = True) -> bool:
+    """True (and counted) for the object of a ground track that has just ended, found again
+    (static_check.same_object_again); otherwise the track is remembered for the next ones.
+    `drop` False: only remembered — the caller keeps both views and chooses (_store_potholes)."""
+    h, w = frame.shape[:2]
+    done = ctx.ground_done.setdefault(key, [])
+    first, last = track.sightings[0], track.sightings[-1]
+    window = ctx.ai.same_object_window_s * (ctx.fps or 25.0)
+    if drop and window > 0 and any(static_check.same_object_again(prev_last, first, w, h, window)
+                                   for _prev_first, prev_last in done if prev_last.frame_num <= first.frame_num):
+        stats.same_object[key] = stats.same_object.get(key, 0) + 1
+        return True
+    done.append((first, last))
+    del done[:-20]
+    return False
+
+
 MAX_PENDING_VEHICLE_TRACKS = 80   # finished tracks held back while the camera self-calibrates
 
 
@@ -959,10 +1171,11 @@ def _vehicle_tracker(pvs: ParkedVehicleSettings) -> static_check.Tracker:
 
 class _Best:
     """Payload kept for the best sighting of a track (frame copy for the images)."""
-    __slots__ = ("frame", "frame_num", "box", "conf", "osd")
+    __slots__ = ("frame", "frame_num", "box", "conf", "osd", "cls")
 
-    def __init__(self, frame, frame_num, box, conf, osd):
+    def __init__(self, frame, frame_num, box, conf, osd, cls=None):
         self.frame, self.frame_num, self.box, self.conf, self.osd = frame, frame_num, box, conf, osd
+        self.cls = cls          # detector class name of the sighting (pothole detector: pothole | degraded_road)
 
 
 async def _repeated_observation(db, ctx: _JobContext, det_type: str, subtype, box, frame: np.ndarray,
@@ -1000,8 +1213,9 @@ def _sign_stage(ctx: _JobContext, label: str, frame: np.ndarray, box) -> dict:
 
 
 async def _finalize(db, ctx: _JobContext, key: str, track: static_check.Track, geo_seen: dict, px_seen: dict,
-                    stats: _Stats, video: bool, others: tuple = ()) -> None:
-    """Store one detection for a finished track (its best sighting)."""
+                    stats: _Stats, video: bool, others: tuple = (), checked: bool = False) -> None:
+    """Store one detection for a finished track (its best sighting). `checked`: the track already
+    went through the ground gate, the road-user rule and the duplicate radius (_store_potholes)."""
     if key == pv.MODEL_KEY:
         await _finalize_vehicle(db, ctx, track, geo_seen, px_seen, stats, others)
         return
@@ -1010,7 +1224,19 @@ async def _finalize(db, ctx: _JobContext, key: str, track: static_check.Track, g
     x1, y1, x2, y2 = best.box
     conf = best.conf
     det_type, colour, tag = _DETECTORS[key]
-    if osd.latitude is not None:
+    size = _pothole_size(ctx, best) if key == "pothole" else None
+    if checked:
+        pass
+    elif key in GROUND_KEYS and not _ground_gate(ctx, key, track, frame, stats, size):
+        return
+    elif _on_road_user(ctx, key, frame, best.box):
+        stats.on_road_user[key] = stats.on_road_user.get(key, 0) + 1
+        return
+    elif key == "signs" and track.label != TRAFFIC_LIGHT and static_check.sign_too_far(
+            best.box, frame.shape[0], ctx.ai.sign_min_side_ratio):
+        stats.too_far[key] = stats.too_far.get(key, 0) + 1      # never seen near enough to be read
+        return
+    elif osd.latitude is not None:
         if _is_geo_duplicate(osd.latitude, osd.longitude, geo_seen[key],
                              _dedup_radius(ctx, osd.latitude, osd.longitude, det_type)):
             return
@@ -1018,6 +1244,8 @@ async def _finalize(db, ctx: _JobContext, key: str, track: static_check.Track, g
         return
     out: dict = {"subtype": None}
     if key == "pothole":
+        if best.cls == DEGRADED_ROAD:                 # two-class pothole detector: a damaged stretch, not a hole
+            out["subtype"] = DEGRADED_ROAD
         out["verifier_score"] = _verify("pothole", frame, x1, y1, x2, y2)
     elif key == "signs":
         out = _sign_stage(ctx, track.label, frame, best.box)
@@ -1028,7 +1256,15 @@ async def _finalize(db, ctx: _JobContext, key: str, track: static_check.Track, g
                                    max_drift_m=ai.max_static_drift_m, video=video,
                                    min_y_ratio=ai.pothole_min_y_ratio if key == "pothole" else None)
     rule_reject, ai_details = (_pothole_rules(ai, best.box, frame) if key == "pothole" else (None, None))
+    if size is not None:                              # measured width, shown to the validator
+        ai_details = {**(ai_details or {"pipeline": "pothole_rules"}), "size": size}
     score = out.get("verifier_score")
+    if rule_reject and rule_reject[0] == static_check.AI_BOX_TOO_LARGE and out["subtype"] == DEGRADED_ROAD:
+        # a degraded stretch is large by nature: the size rule only asks for a human look
+        blockers = [*blockers, (static_check.AI_BOX_TOO_LARGE, f"{rule_reject[1]} — degraded road: sent to review")]
+        if ai_details is not None:
+            ai_details = {**ai_details, "verdict": "review"}
+        rule_reject = None
     if static_check.large_box_to_review(rule_reject, score, ai.pothole_large_box_review_score):
         # Large box but the crop classifier is sure it is a pothole (a big damaged area right in front):
         # a human decides — never auto-accepted, never auto-rejected.
@@ -1040,8 +1276,10 @@ async def _finalize(db, ctx: _JobContext, key: str, track: static_check.Track, g
         rule_reject = None
     annotated = frame.copy()
     cv2.rectangle(annotated, (x1, y1), (x2, y2), colour, 2)
-    name = {"pothole": "Pothole", "speedbump": "SpeedBump"}.get(key) or str(out["subtype"])
-    label = f"{name} {conf:.0%}" + (f" / cls {score:.0%}" if score is not None else "")
+    name = ("Degraded road" if out["subtype"] == DEGRADED_ROAD and key == "pothole" else
+            {"pothole": "Pothole", "speedbump": "SpeedBump"}.get(key) or str(out["subtype"]))
+    label = (f"{name} {conf:.0%}" + (f" / cls {score:.0%}" if score is not None else "")
+             + (f" / ~{size['width_m'] * 100:.0f} cm" if size is not None else ""))
     cv2.putText(annotated, label, (x1, y1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.55, colour, 2)
     det_id = str(uuid.uuid4())
     img_url = upload_image(_frame_to_jpeg(annotated),
@@ -1058,6 +1296,85 @@ async def _finalize(db, ctx: _JobContext, key: str, track: static_check.Track, g
                 + (" [interp]" if osd.gps_interpolated else "")
                 + (f" blockers={[c for c, _ in blockers]}" if blockers else "")
                 + (f" rule_reject={rule_reject[0]}" if rule_reject else ""))
+
+
+STRETCH_CLOSE_FACTOR = 1.5    # a stretch is closed once the vehicle is this many radii from its first pothole
+STRETCH_MAX_HOLD_S = 45.0     # … or this long after it (vehicle stopped, GPS lost)
+
+
+class _Stretch:
+    """Finished pothole tracks of one stretch of road: those whose best view was taken within the
+    duplicate radius of the first one. One detection is stored for it — its best track."""
+    __slots__ = ("lat", "lon", "radius", "frame_num", "tracks")
+
+    def __init__(self, lat: float, lon: float, radius: float, frame_num: int, track: static_check.Track):
+        self.lat, self.lon, self.radius, self.frame_num, self.tracks = lat, lon, radius, frame_num, [track]
+
+
+def _stretch_rank(ctx: "_JobContext", track: static_check.Track) -> tuple:
+    best = track.best
+    h, w = best.frame.shape[:2]
+    size = _pothole_size(ctx, best)
+    reject, _details = _pothole_rules(ctx.ai, best.box, best.frame)
+    return static_check.stretch_rank(best.box, best.conf, w, h, size["width_m"] if size else None,
+                                     reject is not None and best.cls != DEGRADED_ROAD)
+
+
+async def _close_stretch(db, ctx: _JobContext, geo_seen: dict, px_seen: dict, stats: _Stats, video: bool) -> None:
+    """Store the best pothole of the open stretch (the first one on a tie, as before)."""
+    stretch, ctx.stretch = ctx.stretch, None
+    if stretch is None:
+        return
+    if len(stretch.tracks) > 1:
+        stats.same_stretch["pothole"] = stats.same_stretch.get("pothole", 0) + len(stretch.tracks) - 1
+    winner = max(stretch.tracks, key=lambda t: _stretch_rank(ctx, t))
+    await _finalize(db, ctx, "pothole", winner, geo_seen, px_seen, stats, video, checked=True)
+
+
+def _stretch_left(ctx: _JobContext, frame_num: int, osd: OSDData) -> bool:
+    """The vehicle has left the open stretch: no finished track can join it any more."""
+    stretch = ctx.stretch
+    if stretch is None:
+        return False
+    if frame_num - stretch.frame_num > STRETCH_MAX_HOLD_S * (ctx.fps or 25.0):
+        return True
+    return (osd.latitude is not None and osd.longitude is not None
+            and haversine_m(osd.latitude, osd.longitude, stretch.lat, stretch.lon) > STRETCH_CLOSE_FACTOR * stretch.radius)
+
+
+async def _store_potholes(db, ctx: _JobContext, done: list, geo_seen: dict, px_seen: dict, stats: _Stats,
+                          video: bool) -> None:
+    """Finished pothole tracks → detections, one per stretch of road (module docstring). A track
+    must be judgeable (not too far, not too small) and not stand on a road user; it then joins the
+    open stretch — even when it is a pothole found again after its track was lost: the far view is
+    not kept over the near one — or, the stretch being behind, opens the next one unless that place
+    is already represented. Without a GPS fix (or on a single image) nothing changes: _finalize
+    and its pixel rule."""
+    for track in done:
+        best: _Best = track.best
+        osd = best.osd
+        if not video or osd.latitude is None or osd.longitude is None:
+            await _finalize(db, ctx, "pothole", track, geo_seen, px_seen, stats, video)
+            continue
+        if not _ground_judgeable(ctx, "pothole", track, best.frame, stats, _pothole_size(ctx, best)):
+            continue
+        if _on_road_user(ctx, "pothole", best.frame, best.box):
+            stats.on_road_user["pothole"] = stats.on_road_user.get("pothole", 0) + 1
+            continue
+        stretch = ctx.stretch
+        if stretch is not None and haversine_m(osd.latitude, osd.longitude, stretch.lat, stretch.lon) <= stretch.radius:
+            # also a pothole lost and found again closer: both views compete, the clearer one is kept
+            _seen_again(ctx, "pothole", track, best.frame, stats, drop=False)
+            stretch.tracks.append(track)
+            continue
+        if _seen_again(ctx, "pothole", track, best.frame, stats):
+            continue
+        await _close_stretch(db, ctx, geo_seen, px_seen, stats, video)
+        radius = _dedup_radius(ctx, osd.latitude, osd.longitude, _DETECTORS["pothole"][0])
+        if _is_geo_duplicate(osd.latitude, osd.longitude, geo_seen["pothole"], radius):
+            stats.same_stretch["pothole"] = stats.same_stretch.get("pothole", 0) + 1
+            continue
+        ctx.stretch = _Stretch(osd.latitude, osd.longitude, radius, best.frame_num, track)
 
 
 def _pothole_rules(ai: AiValidationSettings, box, frame: np.ndarray,
@@ -1247,6 +1564,7 @@ async def _frame_loop(db, job: Job, cap, ctx: _JobContext, voter, enabled: list,
     one detection per finished track. Returns (frames read, cancelled)."""
     trackers = {key: static_check.Tracker() for key in _DETECTORS}
     trackers[pv.MODEL_KEY] = _vehicle_tracker(ctx.pv)
+    ctx.calibrating = pv.MODEL_KEY in enabled and pv.MODEL_KEY in _models and bool(ctx.vehicle_class_ids)
     video = total != 1
     frame_num, cancelled = 0, False
     last_beat = time.monotonic()
@@ -1304,7 +1622,7 @@ async def _frame_loop(db, job: Job, cap, ctx: _JobContext, voter, enabled: list,
                     await _finalize(db, ctx, key, done, geo_seen, px_seen, stats, video,
                                     others=(*trackers[key].open, *done_batch))
                 continue
-            results = _models[key](frame, conf=settings.CONF_THRESHOLD,
+            results = _models[key](frame, conf=_detector_conf(key),
                                    iou=settings.IOU_THRESHOLD, verbose=False, **_predict_kwargs(key))
             names = results[0].names
             fh, fw = frame.shape[:2]
@@ -1320,19 +1638,45 @@ async def _frame_loop(db, job: Job, cap, ctx: _JobContext, voter, enabled: list,
                         and ctx.frame_vehicles[0] == frame_num and cabin_mask.on_vehicle((x1, y1, x2, y2), ctx.frame_vehicles[1]):
                     stats.on_vehicle[key] = stats.on_vehicle.get(key, 0) + 1
                     continue
+                if key == "signs" and static_check.oversized((x1, y1, x2, y2), fw, fh, ctx.ai.sign_max_box_ratio):
+                    stats.oversized_signs += 1                           # cloth on the camera, lorry, billboard
+                    continue
                 conf = round(box.conf[0].item(), 4)
-                label = str(names[int(box.cls[0].item())]) if key == "signs" else key
+                cls_name = str(names[int(box.cls[0].item())])
+                label = cls_name if key == "signs" else key   # potholes: one track whatever the class says
+                if label == TRAFFIC_LIGHT and conf < ctx.ai.traffic_light_min_confidence:
+                    stats.weak_lights += 1
+                    continue
                 sighting = static_check.Sighting(frame_num, (x1, y1, x2, y2), conf, osd.latitude, osd.longitude)
                 trackers[key].observe(sighting, label, step,
-                                      lambda f=frame, n=frame_num, b=(x1, y1, x2, y2), c=conf, o=osd:
-                                      _Best(f.copy(), n, b, c, o))
-            for done in trackers[key].expire(frame_num, step):
+                                      lambda f=frame, n=frame_num, b=(x1, y1, x2, y2), c=conf, o=osd, k=cls_name:
+                                      _Best(f.copy(), n, b, c, o, k),
+                                      score=(static_check.near_view_score((x1, y1, x2, y2), conf, fh)
+                                             if key in GROUND_KEYS else
+                                             static_check.sign_view_score((x1, y1, x2, y2), conf, fw, fh)
+                                             if key == "signs" else None))
+            finished = trackers[key].expire(frame_num, step)
+            if key == "pothole":
+                await _store_potholes(db, ctx, _pothole_batch(ctx, finished), geo_seen, px_seen, stats, video)
+                if _stretch_left(ctx, frame_num, osd):
+                    await _close_stretch(db, ctx, geo_seen, px_seen, stats, video)
+                continue
+            for done in finished:
                 await _finalize(db, ctx, key, done, geo_seen, px_seen, stats, video)
     # end of media or cancel: what is still tracked becomes detections too
     for key, tracker in trackers.items():
         done_batch = tracker.flush()
         if key == pv.MODEL_KEY:
             done_batch = _vehicle_batch(ctx, done_batch, final=True)
+        elif key == "pothole":
+            await _store_potholes(db, ctx, _pothole_batch(ctx, done_batch, final=True), geo_seen, px_seen, stats, video)
+            await _close_stretch(db, ctx, geo_seen, px_seen, stats, video)
+            continue
         for done in done_batch:
             await _finalize(db, ctx, key, done, geo_seen, px_seen, stats, video, others=done_batch)
+    fit = ctx.horizon.fit()
+    if fit is not None:                               # what the pothole sizes of this job rest on
+        boxes = len(ctx.horizon.h)
+        stats.ground_scale = {"horizon_y": fit.horizon_y, "camera_height_m": fit.camera_height_m, "car_boxes": boxes,
+                              "used_for_sizes": bool(ctx.pv.auto_calibrate and boxes >= ctx.ai.pothole_size_min_car_boxes)}
     return frame_num, cancelled

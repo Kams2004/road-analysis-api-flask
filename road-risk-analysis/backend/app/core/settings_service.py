@@ -194,7 +194,7 @@ class AiValidationSettings(BaseModel):
     # A box rejected as too large / roadside goes to human review instead when the pothole crop
     # classifier is at least this sure it is a pothole (large damaged areas close to the camera);
     # 1 = the size rules always reject.
-    pothole_large_box_review_score: float = Field(0.8, ge=0, le=1)
+    pothole_large_box_review_score: float = Field(1.0, ge=0, le=1)   # off until the classifier knows Cameroon roads
     # Dashcam text overlay: pothole / sign / speed-bump boxes whose centre lies in a text field of
     # the job's OSD layout (date, GPS, plate, company …) are ignored — the overlay is not a road object.
     ignore_osd_text_boxes:        bool  = True
@@ -207,6 +207,45 @@ class AiValidationSettings(BaseModel):
     # Pothole / speed-bump boxes standing on another vehicle seen in the same frame (lorry ahead,
     # overtaking, traffic) are ignored — needs the vehicles model on that frame.
     ignore_boxes_on_vehicles:     bool  = True
+    # … and, on the picture kept for a detection, boxes standing on a person, a motorbike or a
+    # vehicle: potholes / bumps "on" pedestrians and riders, signs / lights "on" a lorry, a load,
+    # clothes or a helmet. The vehicles model looks at that one picture (also when parked-vehicle
+    # detection is off for the job); without the model the rule is skipped.
+    ignore_boxes_on_road_users:   bool  = True
+    road_user_confidence:         float = Field(0.35, ge=0.05, le=1)
+    # Potholes / degraded road too far to be judged are not kept: the box bottom above this share
+    # of the frame height, or a box flatter than this share of it (0 = rule off). The picture of a
+    # pothole is its closest clear view in the video, so a pothole first seen far away is kept
+    # from the frame where the vehicle reaches it.
+    pothole_min_bottom_ratio:     float = Field(0.50, ge=0, le=1)
+    pothole_min_height_ratio:     float = Field(0.02, ge=0, le=1)
+    # Size of a pothole on the road (static_check.ground_size), from the camera calibration of the
+    # video — horizon + lens height found from the cars seen (parked_vehicle.calibration) or the
+    # vehicle's camera profile: a pothole narrower than `pothole_min_width_m`, or seen from so far
+    # that one pixel covers more than `pothole_max_cm_per_px` cm of road, is not stored (0 = rule
+    # off). They replace `pothole_min_bottom_ratio`, whose fixed line fits one camera pitch only.
+    # The calibration counts once it rests on `pothole_size_min_car_boxes` car boxes; until then
+    # (and in a video with too few cars) the fixed rules above apply and no size is given.
+    pothole_min_width_m:          float = Field(0.30, ge=0, le=5)
+    pothole_max_cm_per_px:        float = Field(2.5, ge=0, le=50)
+    pothole_size_min_car_boxes:   int   = Field(150, ge=5, le=100000)
+    # Size in the picture, which needs no calibration: a pothole (not a degraded stretch) whose
+    # closest clear view is narrower than this share of the picture's width is not stored — a small
+    # mark, negligible for a vehicle (validators' "too small": 82 % are under 0.05, against 18 % of
+    # the validated ones). 0 = rule off.
+    pothole_min_width_ratio:      float = Field(0.0, ge=0, le=1)
+    # The same pothole / bump found again right after its track was lost (within this many
+    # seconds, lower in the image, same column) is one object: not stored twice. 0 = off.
+    same_object_window_s:         float = Field(2.0, ge=0, le=30)
+    # Traffic lights below this confidence are ignored (people, lorries and poles at low scores).
+    traffic_light_min_confidence: float = Field(0.60, ge=0, le=1)
+    # A sign / traffic-light box larger than this share of the picture is not a sign (a cloth on
+    # the camera, the back of a lorry, a billboard): validated signs never exceed 2.3 %. 0 = off.
+    sign_max_box_ratio:           float = Field(0.025, ge=0, le=1)
+    # The picture of a sign is its nearest whole view in the video (static_check.sign_view_score).
+    # A sign whose nearest view is still smaller than this share of the frame height (short side:
+    # 0.025 = 14 px of 576) cannot be read and is not stored. Traffic lights are not concerned. 0 = off.
+    sign_min_side_ratio:          float = Field(0.025, ge=0, le=1)
 
 
 _FRAME_SKIP_SOURCES = ("upload", "google_drive", "onedrive", "sftp", "stream")
@@ -402,7 +441,21 @@ class RoutesSettings(BaseModel):
         return self
 
 
+class RoadAnalysisSettings(BaseModel):
+    """Road analysis of the journey videos (ARR module, app/modules/m15_road_risk/road_events.py):
+    from each processed video's positions / speeds and its frames — bends, series of bends, bridge
+    right after a bend, pictures every `view_every_km` — merged over all passes into observed places."""
+    enabled_by_default: bool  = True      # pre-ticked at upload; cloud imports and streams use it
+    bends:              bool  = True
+    series:             bool  = True
+    bridge_after_bend:  bool  = True
+    views:              bool  = True      # one picture every view_every_km (section illustrations)
+    view_every_km:      float = Field(1.0, ge=0.2, le=20.0)
+    frames:             bool  = True      # keep pictures of the events (approach / middle / exit)
+
+
 SECTIONS: dict[str, type[BaseModel]] = {
+    "road_analysis": RoadAnalysisSettings,
     "captcha":    CaptchaSettings,
     "smtp":       SmtpSettings,
     "maps":       MapSettings,

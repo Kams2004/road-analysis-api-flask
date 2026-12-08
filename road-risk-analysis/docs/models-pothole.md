@@ -72,6 +72,39 @@ Known gap: narrow tall roadside boxes at the image side (≈ 20 % wide, ~8 % are
 pass every rule and go to review. Lowering `pothole_max_area_ratio` to ~0.06 would catch some of them,
 at the risk of rejecting close real potholes (the near-camera ones are wide).
 
+### 2b. What is not stored at all: distance, size, repeats, road users
+
+Applied in the worker to the best sighting of a finished track, before any detection row exists
+(`pipeline._ground_gate`, `_on_road_user`). Nothing is rejected here — the box is simply not kept;
+the job's `done` event counts them (`too_far`, `too_small`, `same_object_again`, `boxes_on_road_users`).
+
+| Setting | Default | Rule |
+|---|---|---|
+| `pothole_max_cm_per_px` | 2.5 | **too far**: at the box, one pixel covers more than this many cm of road (0 = off) |
+| `pothole_min_width_m` | 0.30 | **too small**: measured width under this (0 = off; not applied to `degraded_road`, a surface) |
+| `pothole_size_min_car_boxes` | 150 | car boxes the video's camera calibration must rest on before it is used |
+| `pothole_min_bottom_ratio` | 0.50 | fallback "too far" line when the video has no calibration: box bottom above it |
+| `pothole_min_height_ratio` | 0.02 | box flatter than this share of the frame height (always applied) |
+| `same_object_window_s` | 2.0 | a track starting right after another one ended, lower in the same column = the same object |
+| `ignore_boxes_on_road_users` / `road_user_confidence` | true / 0.35 | box on a person, rider or vehicle of the kept frame |
+
+**Size measure** (`static_check.ground_size`): flat-road pinhole model with the calibration of the
+video — horizon line and lens height fitted from the car boxes (`parked_vehicle.calibration`), or the
+vehicle's `camera_profiles` entry. On the row lying `below` the horizon (share of the frame height) the
+picture is `display_aspect × camera_height / below` metres of road wide, so
+`width_m = box width / frame width × that` and `cm_per_px = 100 × that / frame width`; the focal
+length cancels out. Stored in `ai_details.size` = `{width_m, cm_per_px, calibration: auto | profile,
+horizon_y, camera_height_m}` and drawn on the annotated frame (`… / ~60 cm`). It is an estimate
+(about ±30 %: flat road assumed, car heights, displayed aspect). Finished pothole tracks wait for the
+calibration (at most 60, `MAX_PENDING_GROUND_TRACKS`); a video with too few cars keeps the fixed
+line and gets no size. The calibration the job ended with is in its `done` event (`ground_scale`).
+Why not a fixed line: on the fleet the horizon sits anywhere between 0.22 and 0.68 of the frame height.
+
+Classifier crop: a card with `crop_square: true` (+ `crop_pad_ratio`, `crop_min_side_px`) makes the
+pipeline and the training-data crops cut a square around the box (`model_registry.square_crop_box`)
+instead of the plain padded box — the classifier v2 kit (`ai/training/pothole/scripts/build_cls_v2.py`)
+cuts the same squares.
+
 ## 3. Swapping back to the 960 px detector
 
 ```bash

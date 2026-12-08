@@ -61,6 +61,8 @@ class CardThresholds(BaseModel):
     target_precision: Optional[float] = Field(None, ge=0, le=1)
     per_class:        dict[str, CardClassThresholds] = {}   # multi-class classifier (traffic signs)
     reject_class:     Optional[str] = None                  # class meaning "not this type" (signs: not_a_sign)
+    # P(reject_class) from which a crop is rejected without review; below it the crop goes to review
+    reject_class_threshold: Optional[float] = Field(None, ge=0, le=1)
 
 
 class CardDataset(BaseModel):
@@ -88,7 +90,12 @@ class ModelCard(BaseModel):
     sha256:     Optional[str] = None
     crop_pad_px:    Optional[int] = Field(None, ge=0)
     crop_pad_ratio: Optional[float] = Field(None, ge=0, le=2)
+    crop_square:    Optional[bool] = None                     # classifier crop = square around the box (square_crop_box)
+    crop_min_side_px: Optional[int] = Field(None, ge=0, le=4096)
     taxonomy_version: Optional[str] = None
+    # detector: boxes under this confidence are not read (each detector has its own confidence scale: a model
+    # taught with counter-examples scores lower than its predecessor). Default: settings.CONF_THRESHOLD.
+    min_confidence: Optional[float] = Field(None, ge=0, le=1)
 
     @property
     def label(self) -> str:
@@ -204,7 +211,9 @@ def thresholds_from_cards(cards: dict[str, "ModelCard"]) -> dict[str, dict[str, 
     from cards keyed by slot — the two `detector_*` from the detector card (on
     detector confidence), the others from the verifier card (on the
     classifier's P(class)); `per_class` {code: {auto_accept, auto_reject}} when
-    the classifier card has per-class thresholds (traffic signs)."""
+    the classifier card has per-class thresholds (traffic signs). The card's
+    `reject_class_threshold` becomes the per-class `auto_accept` of its
+    `reject_class` (the score from which "not a sign" is rejected without review)."""
     out: dict[str, dict[str, Any]] = {}
     for key, card in cards.items():
         if card is None or key not in SLOTS:
@@ -222,6 +231,11 @@ def thresholds_from_cards(cards: dict[str, "ModelCard"]) -> dict[str, dict[str, 
             if card.thresholds.per_class:
                 entry["per_class"] = {c: {"auto_accept": t.auto_accept, "auto_reject": t.auto_reject}
                                       for c, t in card.thresholds.per_class.items()}
+            rc, rt = card.thresholds.reject_class, card.thresholds.reject_class_threshold
+            if rc and rt is not None and rc not in entry.get("per_class", {}):
+                # the "not this type" class is rejected from ITS calibrated score, not from the signs' accept
+                # score: an unsure "not a sign" must reach a reviewer instead of being rejected silently
+                entry.setdefault("per_class", {})[rc] = {"auto_accept": rt, "auto_reject": None}
     return out
 
 
@@ -276,11 +290,30 @@ def describe_all() -> list[dict[str, Any]]:
     return [describe(k) for k in SLOTS]
 
 
+def square_crop_box(x1: int, y1: int, x2: int, y2: int, width: int, height: int,
+                    pad_ratio: float, min_side: int = 0) -> tuple[int, int, int, int]:
+    """Square crop centred on the box: side = the longer side of the box × (1 + 2·pad_ratio), at
+    least `min_side`, at most the shorter side of the frame; slid back inside the frame when it
+    sticks out, so it stays square. The classifier then sees the whole object with the road around
+    it — a plain padded crop of a wide pothole loses both ends in the classifier's centre crop."""
+    side = int(round(max(x2 - x1, y2 - y1) * (1.0 + 2.0 * pad_ratio)))
+    side = max(1, min(max(side, int(min_side)), width, height))
+    sx = int(round((x1 + x2) / 2.0 - side / 2.0))
+    sy = int(round((y1 + y2) / 2.0 - side / 2.0))
+    sx = min(max(0, sx), width - side)
+    sy = min(max(0, sy), height - side)
+    return sx, sy, sx + side, sy + side
+
+
 def crop_box(x1: int, y1: int, x2: int, y2: int, width: int, height: int,
              card: Optional[ModelCard]) -> tuple[int, int, int, int]:
     """Padded crop box for the classifier, clipped to the frame — padding as
     the trainer cut its crops (card `crop_pad_ratio` of the box size or
-    `crop_pad_px`, default the processor's 20 px)."""
+    `crop_pad_px`, default the processor's 20 px); a card with `crop_square`
+    asks for the square crop of square_crop_box instead."""
+    if card is not None and getattr(card, "crop_square", None):
+        return square_crop_box(x1, y1, x2, y2, width, height, card.crop_pad_ratio or 0.0,
+                               getattr(card, "crop_min_side_px", None) or 0)
     if card is not None and card.crop_pad_ratio is not None:
         px = int(round(card.crop_pad_ratio * (x2 - x1)))
         py = int(round(card.crop_pad_ratio * (y2 - y1)))

@@ -36,6 +36,10 @@ ai_validation.rule_reject (manual mode → review hint only):
                     edge), whose centre is often low enough to pass the
                     road-area line.
 
+Potholes of one stretch of road (the duplicate radius of the job): the processor stores one
+detection for them, the track with the highest `stretch_rank()` (confidence × size) — not the
+first one that happened to finish, which is usually a small far one lost early.
+
 Position estimate (cheap, no calibration): vehicle GPS fix of the sighting
 + a range along the vehicle heading, from a flat-road pinhole model —
 ground objects (pothole, speed bump) from the box bottom below the horizon,
@@ -50,7 +54,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 NOT_STATIC = "not_static"
 OFF_ROAD_AREA = "off_road_area"
@@ -103,8 +107,8 @@ class Sighting:
 class Track:
     label: str
     sightings: list[Sighting] = field(default_factory=list)
-    best_conf: float = -1.0
-    best: Any = None            # processor payload of the best-confidence sighting (frame copy, osd …)
+    best_conf: float = -1.0     # rank of the best sighting: its confidence, or the caller's score
+    best: Any = None            # processor payload of the best sighting (frame copy, osd …)
 
     @property
     def last(self) -> Sighting:
@@ -176,23 +180,27 @@ class Tracker:
         horizon = s.frame_num - (self.max_gap + 1) * step
         return [t for t in self.open if t.label == label and horizon < t.last.frame_num < s.frame_num]
 
-    def _attach(self, track: Optional["Track"], s: Sighting, label: str, payload_fn) -> "Track":
+    def _attach(self, track: Optional["Track"], s: Sighting, label: str, payload_fn,
+                score: Optional[float] = None) -> "Track":
         if track is None:
             track = Track(label=label)
             self.open.append(track)
         track.sightings.append(s)
-        if s.conf > track.best_conf:
-            track.best_conf, track.best = s.conf, payload_fn()
+        rank = s.conf if score is None else score
+        if rank > track.best_conf:
+            track.best_conf, track.best = rank, payload_fn()
         return track
 
-    def observe(self, s: Sighting, label: str, step: int, payload_fn) -> Track:
+    def observe(self, s: Sighting, label: str, step: int, payload_fn, score: Optional[float] = None) -> Track:
         """Attach a sighting; `payload_fn()` builds the payload only when this
-        sighting becomes the track's best (avoids copying every frame)."""
+        sighting becomes the track's best (avoids copying every frame). The best
+        sighting is the most confident one, or the one with the highest `score`
+        when the caller ranks them itself (near_view_score for ground objects)."""
         candidates = self._candidates(s, label, step)
         track = max(candidates, key=lambda t: self._match(t, s), default=None)
         if track is not None and not self._accepts(track, s, step):
             track = None
-        return self._attach(track, s, label, payload_fn)
+        return self._attach(track, s, label, payload_fn, score)
 
     def observe_frame(self, items: list, step: int) -> list["Track"]:
         """Attach all the sightings of ONE frame [(sighting, label, payload_fn)]
@@ -274,6 +282,157 @@ def drift_m(det_type: str, sightings: list[Sighting], frame_h: int) -> tuple[Opt
     if len(points) < 2:
         return None, moved
     return max(math.hypot(p[0] - points[0][0], p[1] - points[0][1]) for p in points[1:]), moved
+
+
+def near_view_score(box, conf: float, frame_h: int) -> float:
+    """Rank of a ground-object sighting: its confidence weighted by how close the object is
+    (box bottom from 40 % to 90 % of the frame height → weight 0.4 … 1). The picture kept for a
+    pothole is then the closest clear view of the track, not a far one that happened to score higher."""
+    if frame_h <= 0:
+        return conf
+    near = min(1.0, max(0.0, (box[3] / frame_h - 0.40) / 0.50))
+    return conf * (0.4 + 0.6 * near)
+
+
+def too_far(box, frame_h: int, min_bottom_ratio: float, min_height_ratio: float) -> Optional[str]:
+    """Why a ground-object box is too far to be judged (None = close enough): its bottom lies
+    above `min_bottom_ratio` of the frame height, or it is flatter than `min_height_ratio` of it.
+    A ratio of 0 switches its rule off."""
+    if frame_h <= 0:
+        return None
+    bottom, height = box[3] / frame_h, (box[3] - box[1]) / frame_h
+    if min_bottom_ratio > 0 and bottom < min_bottom_ratio:
+        return f"box bottom at {bottom:.2f} of the frame height, above {min_bottom_ratio:.2f}"
+    if min_height_ratio > 0 and height < min_height_ratio:
+        return f"box height {height:.1%} of the frame, below {min_height_ratio:.1%}"
+    return None
+
+
+GROUND_MIN_BELOW_HORIZON = 0.01   # middle of the box closer to the horizon than this → not measurable
+
+
+def ground_size(box, frame_w: int, frame_h: int, horizon_y: float, camera_height_m: float,
+                display_aspect: float) -> Optional[tuple[float, float]]:
+    """(width in metres, centimetres of road per pixel) of a box lying on a flat road, from the
+    camera of the video: horizon line `horizon_y` (fraction of the frame height), lens height and
+    the picture's displayed width / height. On the row lying `below` the horizon (fraction of the
+    height) the whole picture is  display_aspect × camera_height / below  metres of road wide —
+    the focal length cancels out. Measured on the middle row of the box; None at / above the
+    horizon. An estimate (flat road, calibration found from the cars seen): about ±30 %."""
+    if frame_w <= 0 or frame_h <= 0 or camera_height_m <= 0 or display_aspect <= 0:
+        return None
+    below = (box[1] + box[3]) / 2.0 / frame_h - horizon_y
+    if below < GROUND_MIN_BELOW_HORIZON:
+        return None
+    road_m = display_aspect * camera_height_m / below
+    return (box[2] - box[0]) / float(frame_w) * road_m, 100.0 * road_m / frame_w
+
+
+def ground_size_reject(width_m: float, cm_per_px: float, min_width_m: float,
+                       max_cm_per_px: float) -> Optional[tuple[str, str]]:
+    """("too_far" | "too_small", why) of a measured ground object that is not worth storing: seen
+    from so far that one pixel covers more than `max_cm_per_px` cm of road (no detail left — its
+    width is then not trusted either), or narrower than `min_width_m`. 0 = that rule off."""
+    if max_cm_per_px > 0 and cm_per_px > max_cm_per_px:
+        return "too_far", f"{cm_per_px:.1f} cm of road per pixel, above {max_cm_per_px:.1f}"
+    if min_width_m > 0 and width_m < min_width_m:
+        return "too_small", f"about {width_m * 100:.0f} cm wide, below {min_width_m * 100:.0f} cm"
+    return None
+
+
+STRETCH_SIZE_RANGE = (0.3, 2.0)     # metres counted in the rank (a wider box does not rank higher)
+
+
+def stretch_rank(box, conf: float, frame_w: int, frame_h: int, width_m: Optional[float] = None,
+                 rule_reject: bool = False) -> tuple[int, float]:
+    """Rank of a finished pothole track among those of the same stretch of road (the processor
+    stores ONE of them — the highest rank): confidence × size, the size being the measured width
+    when the camera is calibrated, else the box's own size (a box a tenth of the frame high and
+    wide counts as 1 m), both kept within STRETCH_SIZE_RANGE. A box a false-positive rule would
+    reject ranks below every other one."""
+    if width_m is None:
+        side = math.sqrt(max(0.0, (box[2] - box[0]) * (box[3] - box[1])))
+        width_m = side / (0.10 * frame_h) if frame_h > 0 else 0.0
+    lo, hi = STRETCH_SIZE_RANGE
+    return (0 if rule_reject else 1, round(conf * min(hi, max(lo, width_m)), 4))
+
+
+def oversized(box, frame_w: int, frame_h: int, max_ratio: float) -> bool:
+    """A box that covers more than `max_ratio` of the picture (0 = rule off): for a sign, something
+    close to the camera or a large flat surface, not a sign."""
+    if max_ratio <= 0 or frame_w <= 0 or frame_h <= 0:
+        return False
+    return (box[2] - box[0]) * (box[3] - box[1]) / float(frame_w * frame_h) > max_ratio
+
+
+SIGN_FULL_VIEW_RATIO = 0.06    # short side / frame height from which a sign is read well (35 px of 576)
+SIGN_EDGE_PX = 2               # a box this close to the picture's border is cut by it
+
+
+def sign_side_ratio(box, frame_h: int) -> float:
+    """Short side of a sign box as a share of the frame height (its apparent size: how near it is)."""
+    return min(box[2] - box[0], box[3] - box[1]) / float(frame_h) if frame_h > 0 else 0.0
+
+
+def sign_view_score(box, conf: float, frame_w: int, frame_h: int) -> float:
+    """Rank of a sign sighting: its confidence weighted by how large (near) the sign is — weight
+    0.25 for a dot, 1 from SIGN_FULL_VIEW_RATIO on — and halved when the picture's border cuts it.
+    The picture kept for a sign (and the crop its class is read from) is then the nearest whole view
+    of the track, not the first far one that happened to score higher."""
+    if frame_w <= 0 or frame_h <= 0:
+        return conf
+    weight = 0.25 + 0.75 * min(1.0, sign_side_ratio(box, frame_h) / SIGN_FULL_VIEW_RATIO)
+    cut = (box[0] <= SIGN_EDGE_PX or box[1] <= SIGN_EDGE_PX or box[2] >= frame_w - SIGN_EDGE_PX
+           or box[3] >= frame_h - SIGN_EDGE_PX)
+    return conf * weight * (0.5 if cut else 1.0)
+
+
+def sign_too_far(box, frame_h: int, min_side_ratio: float) -> bool:
+    """A sign whose NEAREST view is still smaller than `min_side_ratio` of the frame height (short
+    side) cannot be read: not stored. 0 = rule off."""
+    return min_side_ratio > 0 and sign_side_ratio(box, frame_h) < min_side_ratio
+
+
+def ground_too_narrow(box, frame_w: int, min_width_ratio: float) -> bool:
+    """A pothole box narrower than `min_width_ratio` of the picture's width in its closest clear
+    view: a small mark, not a hole that matters to a vehicle. 0 = rule off."""
+    return min_width_ratio > 0 and frame_w > 0 and (box[2] - box[0]) / float(frame_w) < min_width_ratio
+
+
+def same_object_again(prev_last: Sighting, first: Sighting, frame_w: int, frame_h: int, max_frames: float) -> bool:
+    """A new ground track that is the object of a track just finished, lost for a few frames:
+    it starts at most `max_frames` after the other one ended, not higher in the image (the
+    vehicle drives towards the object, which only moves down) and in the same column."""
+    gap = first.frame_num - prev_last.frame_num
+    if frame_w <= 0 or frame_h <= 0 or not 0 <= gap <= max_frames:
+        return False
+    if first.box[3] < prev_last.box[3] - 0.03 * frame_h:
+        return False
+    cx_a, cx_b = (prev_last.box[0] + prev_last.box[2]) / 2, (first.box[0] + first.box[2]) / 2
+    width = max(prev_last.box[2] - prev_last.box[0], first.box[2] - first.box[0])
+    return abs(cx_a - cx_b) <= max(0.15 * frame_w, 1.5 * width)
+
+
+def on_road_user(box, users: Sequence[Sequence[float]], ground: bool) -> bool:
+    """Box standing on a person or a vehicle of the same frame. Ground objects (pothole, bump):
+    bottom-centre inside the other box, its lowest 15 % excluded (the road under wheels and feet
+    stays), or the box drawn around the person / rider itself. Upright objects (signs, lights):
+    centre inside a box at least twice as large — a sticker, a lamp, a helmet, a load, clothes."""
+    x1, y1, x2, y2 = box
+    cx = (x1 + x2) / 2
+    if ground:
+        for u in users:
+            ux1, uy1, ux2, uy2 = u
+            if ux1 <= cx <= ux2 and uy1 <= y2 <= uy1 + 0.85 * (uy2 - uy1):
+                return True
+            inter = max(0.0, min(x2, ux2) - max(x1, ux1)) * max(0.0, min(y2, uy2) - max(y1, uy1))
+            # the box is drawn around the person / rider itself: most of them inside it, and they fill it
+            if _area(u) > 0 and inter >= 0.5 * _area(u) and _area(u) >= 0.25 * _area(box):
+                return True
+        return False
+    cy, area = (y1 + y2) / 2, _area(box)
+    return any(ux1 <= cx <= ux2 and uy1 <= cy <= uy2 and _area((ux1, uy1, ux2, uy2)) >= 2 * area
+               for ux1, uy1, ux2, uy2 in users)
 
 
 def off_road(box, frame_h: int, min_y_ratio: float) -> bool:

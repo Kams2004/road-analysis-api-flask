@@ -181,6 +181,27 @@ def test_two_stage_detector_detection():
     assert cards["traffic_sign"]["reject_class"] == "not_a_sign"
 
 
+def test_card_reject_class_threshold_is_the_not_a_sign_bar():
+    """An unsure "not a sign" goes to review: it is rejected from the card's own calibrated score,
+    not from the (lower) score at which a sign class is accepted."""
+    card = {**SIGN_CLS_CARD, "thresholds": {**SIGN_CLS_CARD["thresholds"], "auto_accept": 0.23, "auto_reject": 0.23,
+                                            "reject_class_threshold": 0.84}}
+    cards = model_registry.thresholds_from_cards({"signs_classifier": model_registry.parse_card(card)})
+    assert cards["traffic_sign"]["per_class"]["not_a_sign"] == {"auto_accept": 0.84, "auto_reject": None}
+    assert cards["traffic_sign"]["per_class"]["stop"] == {"auto_accept": 0.9, "auto_reject": 0.5}
+    cards["traffic_sign"].update(detector_accept=0.8, detector_reject=0.07)
+    th = resolve_thresholds(AiValidationSettings(), ValidationSettings(), cards, "traffic_sign")
+    assert th.for_class("not_a_sign") == (0.84, 0.23)
+    pol = policy(th=th)
+    assert decide(pol, "traffic_sign", 0.4, 0.52, "confirmed", predicted_class="not_a_sign").ai_decision == "review"
+    assert decide(pol, "traffic_sign", 0.4, 0.9, "confirmed",
+                  predicted_class="not_a_sign").rejection_code == "ai_not_a_sign"
+    # a card that already lists the class keeps its own value
+    card["thresholds"]["per_class"] = {"not_a_sign": {"auto_accept": 0.6}}
+    cards = model_registry.thresholds_from_cards({"signs_classifier": model_registry.parse_card(card)})
+    assert cards["traffic_sign"]["per_class"]["not_a_sign"]["auto_accept"] == 0.6
+
+
 @pytest.fixture
 def processor():
     from app.modules.m07_ingestion import pipeline as proc
