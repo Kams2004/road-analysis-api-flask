@@ -238,6 +238,8 @@ class TrendsOut(BaseModel):
     series: List[Dict[str, Any]] = Field(..., description="`{bucket, total, high_severity, <TYPE>: n …}` per bucket.")
     by_hour: List[Dict[str, Any]] = Field(..., description="`{hour, total, <TYPE>: n …}`, local time (settings `timezone`).")
     by_weekday: List[Dict[str, Any]] = Field(..., description="`{weekday (0 = Monday), total, <TYPE>: n …}`, local time.")
+    by_weekday_hour: List[List[int]] = Field([], description=(
+        "Exceptions per weekday and hour: 7 rows (Monday first) of 24 hours, local time."))
 
 
 class MethodologyOut(BaseModel):
@@ -294,7 +296,7 @@ async def trends(f: Filters = Depends(),
 
     async def compute():
         return TrendsOut(window=WindowOut.of(win), types=f.types, **await views.trends(db, cfg, s, f.types, unit))
-    return await agg_cache.cached("xp.trends", _params(f, unit=unit), compute, enabled=s.rollups)
+    return await agg_cache.cached("xp.trends2", _params(f, unit=unit), compute, enabled=s.rollups)
 
 
 @router.get("/heatmap", response_model=HeatmapOut, summary="Get the exception heatmap", responses=_BAD_FILTER)

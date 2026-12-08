@@ -34889,7 +34889,7 @@
           "Reports"
         ],
         "summary": "List report types and their filter options",
-        "description": "The five report types, the values of their `types` / `statuses` filters with their counts and whether\nthe caller may generate each. The counts follow the period (`period` or `date_from` / `date_to`, same\nrule as the report itself: hazards seen in the period, community reports / events dated in it), so the\nform announces what the PDF will list; the registered units of `collision` have no period.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "description": "The five report types, the values of their `types` / `statuses` filters with their counts and whether\nthe caller may generate each (`allowed`: the view right of the module it reads - a type that is not\nallowed comes without its types and counts). The counts follow the period (`period` or `date_from` / `date_to`, same\nrule as the report itself: hazards seen in the period, community reports / events dated in it), so the\nform announces what the PDF will list; the registered units of `collision` have no period.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
         "operationId": "report_types",
         "parameters": [
           {
@@ -35067,7 +35067,7 @@
           "Reports"
         ],
         "summary": "Get the values of the report filters",
-        "description": "Road sections, cluster zones and towns for the area / path filters, and the default corridor width.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "description": "Road sections, cluster zones and towns for the area / path filters, and the default corridor width.\nThe towns come from the hazards: they are listed only for someone who may build a report they filter\n(AI hazards or community reports).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
         "operationId": "report_options",
         "responses": {
           "200": {
@@ -35336,7 +35336,7 @@
           "Reports"
         ],
         "summary": "List generated reports",
-        "description": "History of generated reports, newest first.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "description": "History of generated reports, newest first - only those of the modules the caller may view.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
         "operationId": "list_reports",
         "parameters": [
           {
@@ -35476,6 +35476,293 @@
         ],
         "x-permission": "reports:view",
         "x-api-key": false
+      },
+      "delete": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Delete every generated report",
+        "description": "Empties the history the caller sees: removes every generated report (or those of one type) of the\nmodules they may view, with its stored PDF. Reports of the other modules stay. The data the reports\nwere built from is not touched.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:delete`",
+        "operationId": "clear_reports",
+        "parameters": [
+          {
+            "name": "report_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this report type.",
+              "title": "Report Type"
+            },
+            "description": "Only this report type."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks reports:delete",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "reports",
+                        "action": "delete"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "reports:delete",
+        "x-api-key": false
+      }
+    },
+    "/reports/preview": {
+      "post": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Preview the map of a report",
+        "description": "What `POST /reports` would put on the map of the PDF with the same body, without building or storing\nanything: the path (road section or driving route) and its corridor, the cluster zone, and the items\nkept by the filters - numbered like the report's table, with the legend and its PDF colours. Read by\nthe same code as the report, so the preview and the PDF cannot disagree. Images are not read.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "operationId": "preview_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyErrorResponse"
+                },
+                "examples": {
+                  "legacy": {
+                    "summary": "data module not allowed",
+                    "value": {
+                      "detail": "You need the detections view right to generate this report."
+                    }
+                  },
+                  "forbidden": {
+                    "summary": "forbidden — user lacks reports:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "reports",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyErrorResponse"
+                },
+                "examples": {
+                  "legacy": {
+                    "summary": "unknown zone",
+                    "value": {
+                      "detail": "Cluster zone 12 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LegacyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "legacy": {
+                    "summary": "unknown section",
+                    "value": {
+                      "detail": "Unknown road section 'x'."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyErrorResponse"
+                },
+                "examples": {
+                  "legacy": {
+                    "summary": "no route",
+                    "value": {
+                      "detail": "Routing service unavailable: connection refused"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "reports:view",
+        "x-api-key": false
       }
     },
     "/reports/{report_id}": {
@@ -35484,7 +35771,7 @@
           "Reports"
         ],
         "summary": "Get a generated report",
-        "description": "Metadata of one report (filters, counts, methodology).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "description": "Metadata of one report (filters, counts, methodology). 404 for a report of a module the caller may\nnot view.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
         "operationId": "get_report",
         "parameters": [
           {
@@ -35612,7 +35899,7 @@
           "Reports"
         ],
         "summary": "Delete a generated report",
-        "description": "Removes the report and its stored PDF.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:delete`",
+        "description": "Removes the report and its stored PDF. 404 for a report of a module the caller may not view.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:delete`",
         "operationId": "delete_report",
         "parameters": [
           {
@@ -35735,7 +36022,7 @@
           "Reports"
         ],
         "summary": "Download a report PDF",
-        "description": "The PDF file (`Content-Disposition: attachment`).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
+        "description": "The PDF file (`Content-Disposition: attachment`). 404 for a report of a module the caller may not view.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `reports:view`",
         "operationId": "download_report",
         "parameters": [
           {
@@ -39864,6 +40151,7 @@
             "anyOf": [
               {
                 "type": "string",
+                "format": "binary",
                 "contentMediaType": "application/octet-stream"
               },
               {
@@ -39877,6 +40165,7 @@
             "anyOf": [
               {
                 "type": "string",
+                "format": "binary",
                 "contentMediaType": "application/octet-stream"
               },
               {
@@ -39899,6 +40188,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "The media to analyse (multipart/form-data field `file`). Videos: `.avi`, `.mkv`, `.mov`, `.mp4`; images: `.bmp`, `.jpeg`, `.jpg`, `.png`."
@@ -40548,6 +40838,21 @@
           "auto_reject"
         ],
         "title": "ClassThresholdsOut"
+      },
+      "ClearedOut": {
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "title": "Deleted",
+            "description": "Reports removed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "ClearedOut",
+        "description": "Result of clearing the history."
       },
       "CloudFolderOut": {
         "properties": {
@@ -50713,6 +51018,9 @@
             "$ref": "#/components/schemas/CommunitySettings",
             "description": "Settings section `community` — community-report voting and expiry rules."
           },
+          "hazard_lifecycle": {
+            "$ref": "#/components/schemas/MobileHazardOut"
+          },
           "collision": {
             "$ref": "#/components/schemas/MobileCollisionOut"
           }
@@ -50721,10 +51029,29 @@
         "required": [
           "mobile",
           "community",
+          "hazard_lifecycle",
           "collision"
         ],
         "title": "MobileConfigOut",
         "description": "Runtime configuration of the mobile app, one object per settings section."
+      },
+      "MobileHazardOut": {
+        "properties": {
+          "vote_max_distance_m": {
+            "type": "number",
+            "title": "Vote Max Distance M",
+            "description": "A driver's vote on an AI hazard is refused farther than this from it (metres).",
+            "examples": [
+              300.0
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "vote_max_distance_m"
+        ],
+        "title": "MobileHazardOut",
+        "description": "What the app needs from the settings section `hazard_lifecycle`."
       },
       "MobileLoginIn": {
         "properties": {
@@ -52716,6 +53043,250 @@
           "stops"
         ],
         "title": "PreviewIn"
+      },
+      "PreviewLegend": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Legend key."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Label, in the report's language."
+          },
+          "colour": {
+            "type": "string",
+            "title": "Colour",
+            "description": "Colour of the points in the PDF (`#rrggbb`)."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Points of this key on the map."
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "colour",
+          "count"
+        ],
+        "title": "PreviewLegend",
+        "description": "One legend entry."
+      },
+      "PreviewOut": {
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "title": "Report Type",
+            "description": "Report type."
+          },
+          "has_map": {
+            "type": "boolean",
+            "title": "Has Map",
+            "description": "The report has a map (false: collision prevention, or nothing to draw)."
+          },
+          "items": {
+            "type": "integer",
+            "title": "Items",
+            "description": "Items the report lists."
+          },
+          "located": {
+            "type": "integer",
+            "title": "Located",
+            "description": "Items with a position."
+          },
+          "shown": {
+            "type": "integer",
+            "title": "Shown",
+            "description": "Points drawn on the map (at most 400, as in the PDF)."
+          },
+          "path": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviewPath"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The path, when a path filter is set."
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviewZone"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cluster zone, when one is set."
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewPoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "description": "The points, numbered like the table."
+          },
+          "legend": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewLegend"
+            },
+            "type": "array",
+            "title": "Legend",
+            "description": "Legend of the map."
+          },
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary",
+            "description": "Item counts (same as the generated report's `summary`)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_type",
+          "has_map",
+          "items",
+          "located",
+          "shown",
+          "points",
+          "legend",
+          "summary"
+        ],
+        "title": "PreviewOut",
+        "description": "What the PDF generated with these filters would show on its map."
+      },
+      "PreviewPath": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name shown in the report."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "`section`, `route` or `waypoints`."
+          },
+          "length_km": {
+            "type": "number",
+            "title": "Length Km",
+            "description": "Length, km."
+          },
+          "corridor_m": {
+            "type": "number",
+            "title": "Corridor M",
+            "description": "Corridor half-width, metres."
+          },
+          "points": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Points",
+            "description": "Polyline `[[lat, lon], …]` (thinned for display)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "source",
+          "length_km",
+          "corridor_m",
+          "points"
+        ],
+        "title": "PreviewPath",
+        "description": "The path of the report, as drawn on its map."
+      },
+      "PreviewPoint": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "title": "Lat",
+            "description": "Latitude."
+          },
+          "lon": {
+            "type": "number",
+            "title": "Lon",
+            "description": "Longitude."
+          },
+          "n": {
+            "type": "integer",
+            "title": "N",
+            "description": "Its number in the report's table."
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Legend key (hazard type, report type, dominant event type or risk level)."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Code and place of the item.",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lon",
+          "n",
+          "key"
+        ],
+        "title": "PreviewPoint",
+        "description": "One item on the report's map."
+      },
+      "PreviewZone": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Zone name."
+          },
+          "geometry": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Geometry",
+            "description": "GeoJSON geometry of the zone."
+          },
+          "corridor_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridor M",
+            "description": "Corridor width of a road-section zone, metres."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "geometry"
+        ],
+        "title": "PreviewZone",
+        "description": "The cluster zone the report is limited to."
       },
       "ProcessEventFilesIn": {
         "properties": {
@@ -60767,6 +61338,18 @@
             "type": "array",
             "title": "By Weekday",
             "description": "`{weekday (0 = Monday), total, <TYPE>: n …}`, local time."
+          },
+          "by_weekday_hour": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "By Weekday Hour",
+            "description": "Exceptions per weekday and hour: 7 rows (Monday first) of 24 hours, local time.",
+            "default": []
           }
         },
         "type": "object",

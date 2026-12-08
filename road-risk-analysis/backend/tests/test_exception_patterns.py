@@ -206,6 +206,10 @@ async def test_breakdowns_trends_heatmap_zones(client):
     assert {x["key"]: x["count"] for x in b["by_excess_band"]}["30-50"] == 1        # +40 %
     assert _anonymous(r.text)
     t = (await client.get("/exception-patterns/trends", params={"period": "7d"})).json()
+    grid = t["by_weekday_hour"]                                         # the same exceptions, weekday x hour
+    assert len(grid) == 7 and all(len(row) == 24 for row in grid)
+    assert sum(map(sum, grid)) == sum(h["total"] for h in t["by_hour"])
+    assert [sum(row) for row in grid] == [d["total"] for d in t["by_weekday"]]
     assert t["unit"] == "day" and sum(s["total"] for s in t["series"]) == 9
     assert sum(s["high_severity"] for s in t["series"]) == 7
     h = (await client.get("/exception-patterns/heatmap", params={"period": "30d", "types": "HARD_BRAKING"})).json()

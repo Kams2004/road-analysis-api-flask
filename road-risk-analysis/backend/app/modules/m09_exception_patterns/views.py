@@ -43,6 +43,19 @@ def local_patterns(rows, cfg: ExceptionPatternSettings, types: Sequence[str]):
     return hours, weekdays
 
 
+def week_grid(rows, cfg: ExceptionPatternSettings) -> List[List[int]]:
+    """Exceptions per weekday and hour, [7 days, Monday first][24 hours], in the settings time zone - the
+    same (dow, hour) rows as local_patterns, kept crossed: "Friday around 17 h" is not readable from the
+    two totals taken apart."""
+    off = datetime.now(ZoneInfo(cfg.timezone)).utcoffset()
+    off_min = int(off.total_seconds() // 60) if off else 0
+    grid = [[0] * 24 for _ in range(7)]
+    for dow, hour, _t, n in rows:
+        m = int(hour) * 60 + off_min
+        grid[(int(dow) - 1 + m // 1440) % 7][(m // 60) % 24] += int(n)
+    return grid
+
+
 # ── overview ─────────────────────────────────────────────────────────────────
 
 async def type_summaries(db: AsyncSession, cfg, s: G.Scope, types: Sequence[str]) -> List[Dict[str, Any]]:
@@ -163,8 +176,10 @@ async def trends(db: AsyncSession, cfg, s: G.Scope, types: Sequence[str], unit: 
         row["high_severity"] += n if r.severity == "high" else 0
         if r.event_type in row:
             row[r.event_type] += n
-    by_hour, by_weekday = local_patterns(await G.hour_rows(db, s), cfg, types)
-    return {"unit": unit, "series": list(series.values()), "by_hour": by_hour, "by_weekday": by_weekday}
+    hour_rows = await G.hour_rows(db, s)
+    by_hour, by_weekday = local_patterns(hour_rows, cfg, types)
+    return {"unit": unit, "series": list(series.values()), "by_hour": by_hour, "by_weekday": by_weekday,
+            "by_weekday_hour": week_grid(hour_rows, cfg)}
 
 
 def _target(r, size: float) -> str:
