@@ -25,6 +25,10 @@ Built-in profiles (see docs/OSD-LAYOUTS.md):
 
   ola_energy — "Dashcam mainly used at Ola Energy" (Besafe-like, the bottom-right field is
             the camera channel 'CH2' instead of the plate) — no sample video verified yet.
+  besafe_mdvr — Besafe MDVR recording in .asf files (1920×1080, small text): the top line of
+            `total`, the plate and the company in the bottom corners:
+            '2026/12/07 09:46:49[ACC:ON]'   '0401.3514,N,00942.1925,E,000KM/H'
+            'LT949NW'                                                'BESAFE'
 
 Field kinds: date_time, gps, vehicle_no, user_def, rpm, driver_id, driver_name, channel
 (channel is parsed — 'CH2' — but never used as the vehicle id).
@@ -84,6 +88,20 @@ BUILTIN_PROFILES: dict[str, dict] = {
             {"field": "driver_name", "enabled": True, "x": 20,  "y": 100},
             {"field": "date_time",   "enabled": True, "x": 20,  "y": 900},
             {"field": "channel",     "enabled": True, "x": 500, "y": 900},
+        ],
+    },
+    # After `total`, whose top line it shares: on a recording where no plate is read while the
+    # layout is being detected the two tie, and the tie goes to the first (`total`, as before).
+    "besafe_mdvr": {
+        "label": "Besafe MDVR (small text: date + GPS at the top, plate + company at the bottom)",
+        "aliases": ["besafe_asf", "mdvr"],
+        "line_height": 50,
+        "fields": [
+            {"field": "date_time",   "enabled": True, "x": 50,  "y": 50},
+            {"field": "gps",         "enabled": True, "x": 500, "y": 50},
+            # the plate only: the bonnet and the wipers fill the rest of the bottom line
+            {"field": "vehicle_no",  "enabled": True, "x": 50,  "y": 900, "width": 350},
+            {"field": "user_def",    "enabled": True, "x": 800, "y": 900},
         ],
     },
 }

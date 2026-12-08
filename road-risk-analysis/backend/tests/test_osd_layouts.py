@@ -102,6 +102,10 @@ def test_rois_derived_from_device_anchors():
     besafe = {r.field: r.box for r in p["besafe"].rois}
     assert besafe["date_time"] == (0.0, 0.885, 0.5, 0.965) and besafe["vehicle_no"][0] == 0.48
     assert {r.field for r in p["ola_energy"].rois} == {"gps", "driver_name", "date_time", "channel"}
+    mdvr = {r.field: r.box for r in p["besafe_mdvr"].rois}
+    assert mdvr["date_time"] == total["date_time"] and mdvr["gps"] == total["gps"]       # the top line of `total`
+    assert mdvr["vehicle_no"] == (0.03, 0.885, 0.4, 0.95) and mdvr["user_def"] == (0.78, 0.885, 1.0, 0.95)
+    assert L.resolve_name("MDVR", p) == "besafe_mdvr" and list(p).index("total") < list(p).index("besafe_mdvr")
     assert L.resolve_name("camaco_big", p) == "besafe" and L.resolve_name("CAMTRACK_TOP", p) == "total"
     assert L.resolve_name("auto", p) is None and L.resolve_name("nope", p) is None
 
@@ -131,6 +135,10 @@ SCENES = {
                    ((0.02, 0.11, 0.20, 0.15), "ID: Name:"),
                    ((0.02, 0.92, 0.45, 0.96), "20-10-2026 14:29:42"),
                    ((0.52, 0.92, 0.60, 0.96), "CH2")],
+    # Besafe MDVR (.asf, 1920×1080): positions measured on a frame of T094638000000.asf
+    "besafe_mdvr": [((0.05, 0.05, 0.27, 0.07), "2026/12/07 09:46:49[ACC:ON]"),
+                    ((0.50, 0.05, 0.77, 0.07), "0401.3514,N,00942.1925,E,000KM/H"),
+                    ((0.05, 0.90, 0.11, 0.92), "LT949NW"), ((0.80, 0.90, 0.85, 0.92), "BESAFE")],
 }
 
 
@@ -155,7 +163,7 @@ class FakeOcr:
         return " ".join(out), 0.95 if out else 0.0
 
 
-@pytest.mark.parametrize("scene", ["total", "besafe", "ola_energy"])
+@pytest.mark.parametrize("scene", ["total", "besafe", "ola_energy", "besafe_mdvr"])
 def test_auto_detection_picks_the_layout(scene):
     ocr = FakeOcr()
     r = OsdReader(ocr=ocr, probe_frames=3)
@@ -172,8 +180,27 @@ def test_auto_detection_picks_the_layout(scene):
         assert (osd.vehicle_id, osd.company, osd.driver_name) == ("LTTR458AV", "CAMTRAD", "BOUBAKARI_BABIGUIR.CAMTRAD")
     elif scene == "besafe":
         assert (osd.vehicle_id, osd.company, osd.speed_kmh) == ("LTTR704AC", "CAMACO", 51.0)
+    elif scene == "besafe_mdvr":
+        # degrees + minutes: 4° 01.3514′ N, 9° 42.1925′ E
+        assert (osd.vehicle_id, osd.company, osd.speed_kmh) == ("LT949NW", "BESAFE", 0.0)
+        assert (osd.latitude, osd.longitude) == (4.022523, 9.703208) and osd.timestamp == datetime(2026, 12, 7, 9, 46, 49)
     else:
         assert osd.channel == "CH2" and osd.vehicle_id is None
+
+
+def test_mdvr_without_a_readable_plate_stays_on_total():
+    """`besafe_mdvr` shares its top line with `total`: the plate at the bottom is what tells them
+    apart. Unreadable while the layout is detected → the tie keeps `total` (date and GPS still read)."""
+    ocr = FakeOcr()
+    r = OsdReader(ocr=ocr, probe_frames=3)
+    for _ in range(4):
+        osd = r.read(ocr.frame("besafe_mdvr", hide=("LT949NW",)))
+    assert r.layout == "total" and osd.latitude == 4.022523 and osd.vehicle_id is None
+    # one plate read among the probe frames is enough
+    r2 = OsdReader(ocr=ocr, probe_frames=3)
+    for hide in (("LT949NW",), (), ("LT949NW",)):
+        r2.read(ocr.frame("besafe_mdvr", hide=hide))
+    assert r2.layout == "besafe_mdvr"
 
 
 def test_detector_scoring_and_ties():

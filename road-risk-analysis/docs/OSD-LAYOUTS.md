@@ -58,6 +58,23 @@ video verified yet** (unit tests on synthetic OCR text only). Line height 65 ‰
 | Date & time           | `date_time`   | yes     | 20  | 900 | `20-10-2026 14:29:42` |
 | Ch                    | `channel`     | yes     | 500 | 900 | `CH2` (never used as vehicle id) |
 
+### `besafe_mdvr` — Besafe MDVR recording in `.asf` files (aliases `besafe_asf`, `mdvr`)
+
+Small text on a 1920×1080 picture: the top line of `total` (date-time, GPS), the plate in the
+bottom-left corner and the company in the bottom-right one. Videos: `T094638000000.asf`,
+`T102557000000.asf` (vehicle LT949NW, 2026-12-07) — HEVC in an ASF container, rewrapped as MP4
+by the worker before processing (`m07_ingestion/media_rewrap.py`). Line height 50 ‰.
+
+| Field (device screen) | Kind          | Enabled | X   | Y   | Example                            |
+|-----------------------|---------------|---------|-----|-----|------------------------------------|
+| Date & time           | `date_time`   | yes     | 50  | 50  | `2026/12/07 09:46:49[ACC:ON]`      |
+| GPS                   | `gps`         | yes     | 500 | 50  | `0401.3514,N,00942.1925,E,000KM/H` |
+| Vehicle No.           | `vehicle_no`  | yes     | 50  | 900 | `LT949NW` (width 350: the plate only) |
+| User Def              | `user_def`    | yes     | 800 | 900 | `BESAFE` (company)                 |
+
+It shares its top line with `total` and comes after it: the plate read at the bottom is what
+tells the two apart (+0.25 per frame); when no plate is read while detecting, `total` is kept.
+
 ## From anchors to OCR regions
 
 For every **enabled** field (`derive_rois`, mirrored in the web preview `deriveOsdRois`):

@@ -89,6 +89,7 @@ class ParkedVehicleSettings(BaseModel):
         "total":      [[0.0, 0.0, 1.0, 0.235]],                      # 3 text lines top-left + top-right
         "besafe":     [[0.0, 0.0, 1.0, 0.18], [0.0, 0.87, 1.0, 1.0]],  # GPS + name on top, date / plate at the bottom
         "ola_energy": [[0.0, 0.0, 1.0, 0.18], [0.0, 0.87, 1.0, 1.0]],  # same arrangement
+        "besafe_mdvr": [[0.0, 0.0, 1.0, 0.12], [0.0, 0.87, 1.0, 1.0]],  # one text line on top, plate / company at the bottom
     })
     hood_mask_bottom_ratio: float = Field(0.10, ge=0, le=0.5)      # bottom band = own bonnet
     # ── tracking ────────────────────────────────────────────────────────────
