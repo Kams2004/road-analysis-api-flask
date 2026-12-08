@@ -154,20 +154,39 @@ async def _prepare(db, job_id: str, tmp_path, enabled):
     return proc.max_concurrent_jobs
 
 
+async def fetch_source(db, conn, file_id: str, dest: str, attempts: int = 3) -> int:
+    """Download a job's source file again from its cloud connection, the way the cloud import does:
+    through the provider class, which understands shared-folder ids ("<drive>!<item>" on OneDrive —
+    the plain /me/drive/items/<id> address answers 400 for those) and resumes a broken transfer.
+    Raises CloudError."""
+    from app.modules.m07_ingestion import cloud_storage
+    from app.modules.m07_ingestion.cloud_providers import AuthExpiredError, TransientCloudError, get_provider
+    provider = get_provider(conn.provider)
+    token = await cloud_storage.connection_token(db, conn)
+    for attempt in range(1, attempts + 1):
+        offset = os.path.getsize(dest) if os.path.exists(dest) else 0
+        try:
+            size = await provider.download(token, file_id, dest, offset=offset)
+            break
+        except AuthExpiredError:
+            if attempt == attempts:
+                raise
+            token = await cloud_storage.connection_token(db, conn)
+        except TransientCloudError:
+            if attempt == attempts:
+                raise
+    if conn.provider == "sftp":
+        provider.persist_credentials(conn, token)
+    return size
+
+
 async def _download_cloud(db, job, conn) -> None:
     from app.modules.m07_ingestion import cloud_storage
     ext = Path(job.filename or "").suffix.lower() or ".mp4"
     dest = str(TEMP_DIR / f"{uuid.uuid4().hex}{ext}")
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        token = await cloud_storage.connection_token(db, conn)
-        if conn.provider == "sftp":
-            from app.modules.m07_ingestion.cloud_providers import get_provider
-            provider = get_provider("sftp")
-            await provider.download(token, job.source_ref, dest)
-            provider.persist_credentials(conn, token)
-        else:
-            await cloud_storage.download(conn.provider, token, job.source_ref, dest)
+        await fetch_source(db, conn, job.source_ref, dest)
     except cloud_storage.CloudError as exc:
         Path(dest).unlink(missing_ok=True)
         raise PermanentJobError(f"Re-download from {conn.provider} failed: {exc}")

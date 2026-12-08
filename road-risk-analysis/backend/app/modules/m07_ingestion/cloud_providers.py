@@ -438,6 +438,13 @@ def _graph_item_url(item_id: Optional[str]) -> str:
     return f"{GRAPH_URL}/me/drive/items/{item}" if item and item != "root" else f"{GRAPH_URL}/me/drive/root"
 
 
+def _library_name(root_item: dict) -> str:
+    """Name to show for the root of a drive: the last part of its address (a drive root is named "root")."""
+    from urllib.parse import unquote
+    tail = unquote(str(root_item.get("webUrl") or "").rstrip("/").rsplit("/", 1)[-1])
+    return tail or "Library"
+
+
 def _onedrive_entry(i: dict, drive_id: Optional[str] = None) -> DriveEntry:
     """`drive_id`: the item lives in another person's drive (ids become "<driveId>~<itemId>").
     A "Shared with me" entry carries the real item in `remoteItem`."""
@@ -545,6 +552,10 @@ class OneDriveProvider(DriveProvider):
                         break
                     raise
                 if "root" in i:
+                    if drive and not crumbs:
+                        # the folder IS the root of someone else's drive — a SharePoint library opened
+                        # from its address: it must end the path, or the trail stops at "Shared with me"
+                        crumbs.append(Crumb(_remote_id(drive, i["id"]), _library_name(i)))
                     break
                 crumbs.append(Crumb(_remote_id(drive, i["id"]), i.get("name") or i["id"]))
                 parent = (i.get("parentReference") or {}).get("id")

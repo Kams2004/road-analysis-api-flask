@@ -108,6 +108,15 @@ async def test_breadcrumbs_both_providers():
     assert [x.name for x in crumbs] == ["Dashcam", "2026"]
     assert await cp.PROVIDERS["onedrive"].path("t", None) == []
 
+    # a SharePoint library opened from its address: the folder is the root of another drive
+    def library(req: httpx.Request):
+        assert req.url.path == "/v1.0/drives/DRV/items/R"
+        return httpx.Response(200, json={"id": "R", "name": "root", "root": {},
+                                         "webUrl": "https://x.sharepoint.com/sites/VSS-Videos/Videos%20Route"})
+    async with _mock(library) as c:
+        crumbs = await cp.PROVIDERS["onedrive"].path("t", "DRV~R", c)
+    assert [(x.id, x.name) for x in crumbs] == [("shared", "Shared with me"), ("DRV~R", "Videos Route")]
+
 
 async def test_walk_media_recurses_and_records_paths():
     tree = {
