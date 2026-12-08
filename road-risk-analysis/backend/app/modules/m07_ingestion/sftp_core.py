@@ -41,7 +41,7 @@ from app.modules.m07_ingestion.cloud_storage import CloudError
 
 # ── constants ────────────────────────────────────────────────────────────────
 
-SFTP_VIDEO_EXTS = (".mp4", ".mov", ".avi", ".mkv", ".h264", ".ts")
+SFTP_VIDEO_EXTS = (".mp4", ".mov", ".avi", ".mkv", ".h264", ".ts", ".asf")
 SECRETS_FILE = "sftp.env"
 KEY_RE = re.compile(r"^[A-Z0-9_]{1,64}$")
 LOG_MAX_LINES = 500
@@ -271,7 +271,7 @@ def is_video_name(name: str) -> bool:
 def video_mime(name: str) -> Optional[str]:
     ext = posixpath.splitext((name or "").lower())[1]
     return {".mp4": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo", ".mkv": "video/x-matroska",
-            ".h264": "video/h264", ".ts": "video/mp2t"}.get(ext)
+            ".h264": "video/h264", ".ts": "video/mp2t", ".asf": "video/x-ms-asf"}.get(ext)
 
 
 def mtime_iso(mtime: Optional[float]) -> Optional[str]:

@@ -217,8 +217,24 @@ async def _process(db, job_id: str, r):
         except Exception:
             pass
 
+    await _make_readable(db, job)
     enabled = [m for m in (job.enabled_models or "").split(",") if m] or None
     return await process_source(job, job.source_path, db, enabled, heartbeat=beat)
+
+
+async def _make_readable(db, job) -> None:
+    """A recorder file the processor cannot open as it is (HEVC in ASF) is rewrapped as MP4 — video
+    copied, not re-encoded — and the job points to the new file from then on (clips, road analysis)."""
+    from app.modules.m07_ingestion import job_service, media_rewrap
+    before = job.source_path
+    try:
+        after = await asyncio.to_thread(media_rewrap.readable_video, before)
+    except media_rewrap.RewrapError as exc:
+        raise PermanentJobError(str(exc))
+    if after != before:
+        job.source_path = after
+        job_service.record_event(db, job.id, "rewrapped", details={"from": "asf", "to": Path(after).suffix.lstrip(".")})
+        await db.commit()
 
 
 async def _transient(db, job_id: str, error: str, failure_no: int) -> bool:

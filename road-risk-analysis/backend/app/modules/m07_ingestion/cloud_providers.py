@@ -37,8 +37,8 @@ from app.modules.m07_ingestion.cloud_storage import (
 
 logger = logging.getLogger(__name__)
 
-# What the processor can open (cv2.VideoCapture) — same list as POST /jobs/.
-VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm", ".mpg", ".mpeg", ".ts", ".3gp")
+# What the processor can open (cv2.VideoCapture; `.asf` once rewrapped by the worker, media_rewrap.py).
+VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm", ".mpg", ".mpeg", ".ts", ".3gp", ".asf")
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
 IMAGE_MIMES = ("image/jpeg", "image/png", "image/bmp", "image/x-ms-bmp")
 PAGE_SIZE = 100

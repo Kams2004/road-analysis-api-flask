@@ -40,7 +40,8 @@ VALID_MODELS = ("pothole", "signs", "speedbump", "vehicles")
 # Models run when a job / stream / cloud sync does not name any: the parked
 # vehicle model (`vehicles`) is opt-in — it must be requested explicitly.
 DEFAULT_MODELS = ("pothole", "signs", "speedbump")
-VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv")
+# `.asf` (recorder files, HEVC in ASF): rewrapped as MP4 by the worker before processing (media_rewrap.py).
+VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".asf")
 
 
 class PermanentJobError(Exception):

@@ -40,7 +40,7 @@ GRAPH_URL = "https://graph.microsoft.com/v1.0"
 
 STATE_TTL_S = 15 * 60
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
-VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm", ".mpg", ".mpeg", ".ts")
+VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm", ".mpg", ".mpeg", ".ts", ".asf")
 
 
 class CloudError(Exception):

@@ -74,6 +74,8 @@ async def _analyse(db, job_id: str, requested_by, download: bool = True):
                 from app.workers.job_tasks import fetch_source
                 await fetch_source(db, conn, job.source_ref, temp)
                 await db.commit()                     # refreshed tokens
+                from app.modules.m07_ingestion import media_rewrap
+                temp = media_rewrap.readable_video(temp)        # a recorder's ASF file: rewrapped as MP4
                 path = temp
             except Exception as exc:
                 logger.warning(f"[Road {job_id}] video not downloaded again ({exc}) — positions only")
