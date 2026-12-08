@@ -56,6 +56,22 @@ def card_info(det_type: str) -> tuple[list[str], Optional[str], Optional[float],
     return classes, reject, ratio, px
 
 
+def crop_spec(det_type: str) -> dict:
+    """Crop geometry of the type's classifier card, as layout.crop_box keyword arguments."""
+    from app.modules.m05_ai_detection import model_registry
+
+    card = None
+    try:
+        vslot = model_registry.VERIFIER_FOR_TYPE.get(det_type)
+        card = model_registry.slot_card(vslot) if vslot else None
+    except Exception as exc:                            # unreadable model dir → the default padding
+        logger.warning(f"training data: classifier card of {det_type} unreadable ({exc})")
+    if card is None:
+        return {"pad_ratio": None, "pad_px": None}
+    return {"pad_ratio": card.crop_pad_ratio, "pad_px": card.crop_pad_px,
+            "square": bool(card.crop_square), "min_side": card.crop_min_side_px or 0}
+
+
 def _signature(row: Optional[TrainingSample]) -> tuple:
     if row is None:
         return ()

@@ -29,6 +29,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import logging
 import os
 import urllib.error
@@ -151,7 +152,19 @@ def ls_result_boxes(result: list[dict]) -> list[dict]:
         if not names:
             continue
         x, y, w, h = (float(v.get(k, 0)) / 100 for k in ("x", "y", "width", "height"))
-        out.append({"class_name": names[0], "cx": x + w / 2, "cy": y + h / 2, "w": w, "h": h})
+        rot = float(v.get("rotation") or 0)
+        W, H = float(r.get("original_width") or 0), float(r.get("original_height") or 0)
+        if abs(rot) > 0.5 and W > 0 and H > 0:
+            # Label Studio turns a rectangle clockwise around its top-left corner: keep the upright
+            # box that encloses it (YOLO boxes are upright).
+            c, sn = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+            xs = [x + (dx * c - dy * sn) / W for dx, dy in ((0, 0), (w * W, 0), (0, h * H), (w * W, h * H))]
+            ys = [y + (dx * sn + dy * c) / H for dx, dy in ((0, 0), (w * W, 0), (0, h * H), (w * W, h * H))]
+            x, y, w, h = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+        x0, y0, x1, y1 = max(0.0, x), max(0.0, y), min(1.0, x + w), min(1.0, y + h)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        out.append({"class_name": names[0], "cx": (x0 + x1) / 2, "cy": (y0 + y1) / 2, "w": x1 - x0, "h": y1 - y0})
     return out
 
 
@@ -285,8 +298,34 @@ async def _samples_by_frame(db: AsyncSession, det_type: str, keys: list[str]) ->
     return out
 
 
-async def send(db: AsyncSession, det_type: str) -> dict:
-    """Create / complete the type's project with every frame still to review."""
+def select_frames(frames: list, frame_keys: Optional[Any] = None, first: Optional[Any] = None) -> list:
+    """Frames to send, in order. `frame_keys` keeps only those frames; `first` (frame keys, the most useful
+    first) moves its frames to the front in that order - the others keep their creation order behind them."""
+    if frame_keys is not None:
+        wanted = set(frame_keys)
+        frames = [f for f in frames if f.frame_key in wanted]
+    if first:
+        rank = {k: i for i, k in enumerate(dict.fromkeys(first))}
+        frames = sorted(frames, key=lambda f: (rank.get(f.frame_key, len(rank)), f.id))
+    return list(frames)
+
+
+async def frames_rejected_for(db: AsyncSession, det_type: str, reasons: list[str]) -> list[str]:
+    """Frame keys holding a detection a PERSON rejected with one of these reasons, the latest decision first."""
+    if not reasons:
+        return []
+    rows = (await db.execute(select(TrainingSample.frame_key).where(
+        TrainingSample.detection_type == det_type, TrainingSample.state == "active",
+        TrainingSample.decision == "rejected", TrainingSample.decided_by == "human",
+        TrainingSample.reason_code.in_(reasons)).order_by(TrainingSample.reviewed_at.desc()))).scalars().all()
+    return list(dict.fromkeys(rows))
+
+
+async def send(db: AsyncSession, det_type: str, *, frame_keys: Optional[Any] = None, first: Optional[Any] = None,
+               limit: Optional[int] = None) -> dict:
+    """Create / complete the type's project with the frames still to review: all of them, or - a reviewer cannot
+    box thousands of frames - only `frame_keys`, at most `limit` new tasks, the `first` ones before the others
+    (see select_frames). What is not sent stays `needs_box_review` and goes with a later send (`left`)."""
     client = _client()
     classes = card_info(det_type)[0]
     proj = await asyncio.to_thread(client.ensure_project, det_type, classes)
@@ -297,13 +336,31 @@ async def send(db: AsyncSession, det_type: str) -> dict:
         TrainingFrame.detection_type == det_type, TrainingFrame.status == "active",
         TrainingFrame.review_status == "needs_box_review", TrainingFrame.image_key.is_not(None),
         TrainingFrame.dirty.is_(False)).order_by(TrainingFrame.id))).scalars().all()
+    ready = len(frames)
+    frames = select_frames(frames, frame_keys, first)
     rows = {r.frame_key: r for r in (await db.execute(select(LabelStudioTask).where(
         LabelStudioTask.detection_type == det_type))).scalars().all()}
 
-    to_send, renewed, waiting = [], 0, 0
+    # tasks of frames that left the dataset (every decision on them withdrawn: the frame and its image
+    # are gone) — nothing left to review, and Label Studio could only show a missing image
+    live = set((await db.execute(select(TrainingFrame.frame_key).where(
+        TrainingFrame.detection_type == det_type, TrainingFrame.status == "active"))).scalars().all())
+    removed = 0
+    for key, task_id in list(existing.items()):
+        if key not in live:
+            await asyncio.to_thread(client.delete_task, task_id)
+            existing.pop(key)
+            if key in rows:
+                await db.delete(rows.pop(key))
+            removed += 1
+
+    to_send, renewed, waiting, over = [], 0, 0, 0
     for fr in frames:
         row = rows.get(fr.frame_key)
         task_id = existing.get(fr.frame_key)
+        if task_id is None and limit is not None and len(to_send) >= limit:
+            over += 1                                    # over this send's limit: stays to review, sent later
+            continue
         if task_id is not None and row is not None and row.project_id == pid and row.applied_key:
             # reviewed once, then a decision reset the frame: a fresh task to review again
             await asyncio.to_thread(client.delete_task, task_id)
@@ -330,7 +387,8 @@ async def send(db: AsyncSession, det_type: str) -> dict:
         TrainingFrame.detection_type == det_type, TrainingFrame.status == "active",
         TrainingFrame.review_status == "needs_box_review", TrainingFrame.dirty.is_(True)))).scalars().all()
     return {"detection_type": det_type, "project_id": pid, "project_url": f"{client.cfg.public_url}/projects/{pid}",
-            "sent": imported, "renewed": renewed, "already_there": waiting, "not_ready": len(pending_sync)}
+            "sent": imported, "renewed": renewed, "already_there": waiting, "not_ready": len(pending_sync),
+            "removed": removed, "left": over + (ready - len(frames))}
 
 
 async def fetch(db: AsyncSession, det_type: str, reviewer: str) -> dict:

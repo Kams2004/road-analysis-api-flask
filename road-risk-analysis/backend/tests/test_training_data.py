@@ -32,9 +32,10 @@ def test_frame_key_without_video_time_uses_the_frame_number():
 # ── classes ──────────────────────────────────────────────────────────────────
 
 def test_detector_classes_from_card_or_defaults():
-    assert L.detector_classes("pothole") == ["pothole"]
+    # pothole: the review class "degraded_road" (crack / crumbling surface) appended after the model's classes
+    assert L.detector_classes("pothole") == ["pothole", "degraded_road"]
     assert L.detector_classes("traffic_sign") == ["traffic_sign", "traffic_light"]
-    assert L.detector_classes("pothole", ["pothole", "crack"]) == ["pothole", "crack"]
+    assert L.detector_classes("pothole", ["pothole", "crack"]) == ["pothole", "crack", "degraded_road"]
     assert L.detector_classes("unknown_type") == ["unknown_type"]
 
 
@@ -86,6 +87,15 @@ def test_crop_padding_matches_the_registry():
         model_registry.crop_box(100, 200, 200, 260, 720, 576, card)
     assert L.crop_box(100, 200, 200, 260, 720, 576) == (80, 180, 220, 280)          # default 20 px
     assert L.crop_box(5, 5, 700, 570, 720, 576, pad_px=30) == (0, 0, 720, 576)     # clipped
+    # square crop (card crop_square): the whole box with the road around it, slid back into the frame
+    sq = SimpleNamespace(crop_pad_ratio=0.25, crop_pad_px=None, crop_square=True, crop_min_side_px=48)
+    for box in ((300, 400, 342, 420), (2, 500, 60, 574), (650, 10, 700, 30), (100, 100, 110, 106), (0, 0, 704, 576)):
+        got = L.crop_box(*box, 704, 576, pad_ratio=0.25, square=True, min_side=48)
+        assert got == model_registry.crop_box(*box, 704, 576, sq)
+        assert got[2] - got[0] == got[3] - got[1] and got[0] >= 0 and got[1] >= 0 and got[2] <= 704 and got[3] <= 576
+    assert L.crop_box(300, 400, 342, 420, 704, 576, pad_ratio=0.25, square=True, min_side=48) == (290, 378, 353, 441)
+    assert L.crop_box(100, 100, 110, 106, 704, 576, pad_ratio=0.25, square=True, min_side=48) == (81, 79, 129, 127)
+    assert L.crop_box(2, 500, 60, 574, 704, 576, pad_ratio=0.25, square=True, min_side=48) == (0, 465, 111, 576)
 
 
 def _s(i, decision="accepted", state="active", box=(100, 300, 200, 360), idx=0):
@@ -154,3 +164,13 @@ def test_review_boxes_validation():
         clean_review_boxes([{"class_name": "crack", "cx": 0.5, "cy": 0.5, "w": 0.1, "h": 0.1}], ["pothole"])
     with pytest.raises(ValueError):
         clean_review_boxes([{"class_index": 3, "cx": 0.5, "cy": 0.5, "w": 0.1, "h": 0.1}], ["pothole"])
+
+
+def test_pothole_accepted_as_degraded_road_gets_its_own_class():
+    classes = L.detector_classes("pothole")
+    assert L.detector_class("pothole", "degraded_road", None, classes) == ("degraded_road", 1)
+    assert L.detector_class("pothole", None, None, classes) == ("pothole", 0)
+    assert L.detector_class("pothole", "2", None, classes) == ("pothole", 0)          # legacy severity subtype
+    assert L.classifier_class("pothole", "degraded_road", "corrected") == "degraded_road"
+    assert L.classifier_class("pothole", None, "accepted") == "pothole"
+    assert L.classifier_class("pothole", "degraded_road", "rejected") == "not_pothole"

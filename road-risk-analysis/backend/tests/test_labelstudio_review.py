@@ -96,3 +96,14 @@ def test_ensure_labels_adds_missing_classes_only():
     calls.clear()
     C().ensure_labels(out, ["pothole", "degraded_road"])
     assert calls == []                                   # nothing missing: no call
+
+
+def test_select_frames_restricts_and_puts_the_useful_ones_first():
+    from types import SimpleNamespace as F
+    frames = [F(id=i, frame_key=f"k{i}") for i in range(1, 7)]
+    keys = lambda fs: [f.frame_key for f in fs]                                  # noqa: E731
+    assert keys(ls.select_frames(frames)) == ["k1", "k2", "k3", "k4", "k5", "k6"]          # creation order
+    assert keys(ls.select_frames(frames, first=["k5", "k2", "k5", "gone"])) == ["k5", "k2", "k1", "k3", "k4", "k6"]
+    assert keys(ls.select_frames(frames, frame_keys={"k6", "k3", "gone"})) == ["k3", "k6"]
+    assert keys(ls.select_frames(frames, frame_keys=["k1", "k4", "k6"], first=["k6"])) == ["k6", "k1", "k4"]
+    assert ls.select_frames(frames, frame_keys=[]) == []

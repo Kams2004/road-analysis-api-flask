@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.modules.m06_hazards.models.detection import Detection
 from app.modules.m06_hazards.models.training_sample import TrainingFrame, TrainingSample
-from app.modules.m06_hazards.training_data import card_info, layout
+from app.modules.m06_hazards.training_data import card_info, crop_spec, layout
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +67,14 @@ def _get_detections_object(src: str) -> bytes:
         resp.release_conn()
 
 
-def _crop_jpeg(frame_jpeg: bytes, box: tuple, pad_ratio: Optional[float], pad_px: Optional[int]) -> Optional[bytes]:
+def _crop_jpeg(frame_jpeg: bytes, box: tuple, spec: dict) -> Optional[bytes]:
     import cv2
     import numpy as np
     img = cv2.imdecode(np.frombuffer(frame_jpeg, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return None
     h, w = img.shape[:2]
-    x1, y1, x2, y2 = layout.crop_box(*box, w, h, pad_ratio=pad_ratio, pad_px=pad_px)
+    x1, y1, x2, y2 = layout.crop_box(*box, w, h, **spec)
     crop = img[y1:y2, x1:x2]
     if crop.size == 0:
         return None
@@ -127,7 +127,7 @@ def _sync_frame_objects(fr: TrainingFrame, samples: list[TrainingSample], dets: 
             _remove(k)
 
     # classifier crops of the samples whose sync is pending
-    _, _, pad_ratio, pad_px = card_info(t)
+    spec = crop_spec(t)
     for s in samples:
         if s.sync_status == "synced":
             continue
@@ -142,7 +142,7 @@ def _sync_frame_objects(fr: TrainingFrame, samples: list[TrainingSample], dets: 
         if fr.source_object and all(v is not None for v in box):
             if frame_jpeg is None:
                 frame_jpeg = _get_detections_object(fr.source_object)
-            data = _crop_jpeg(frame_jpeg, box, pad_ratio, pad_px)   # type: ignore[arg-type]
+            data = _crop_jpeg(frame_jpeg, box, spec)   # type: ignore[arg-type]
         if data is not None:
             _put(want, data, "image/jpeg")
         else:                                            # legacy detection: its stored crop (20 px padding)

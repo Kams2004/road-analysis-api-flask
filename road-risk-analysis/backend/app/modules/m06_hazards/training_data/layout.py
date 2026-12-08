@@ -125,6 +125,8 @@ def detector_class(det_type: str, subtype: Optional[str], ai_details: Optional[d
         return hit(subtype)                               # legacy multi-class detector
     if det_type == "parked_vehicle":
         return hit((ai_details or {}).get("vehicle_class"))
+    if subtype and subtype in names:                      # a review class chosen by the validator (degraded_road)
+        return hit(subtype)
     if len(names) == 1:
         return names[0], 0
     return hit(det_type) if det_type in names else hit(subtype)
@@ -145,6 +147,8 @@ def classifier_class(det_type: str, subtype: Optional[str], decision: str,
         return reject_class(det_type, card_reject_class)
     if det_type == "traffic_sign" and subtype:
         return safe_name(subtype)
+    if subtype and subtype in EXTRA_REVIEW_CLASSES.get(det_type, []):
+        return safe_name(subtype)                         # degraded_road crops apart from the potholes
     return safe_name(det_type)
 
 
@@ -187,12 +191,30 @@ def label_text(boxes: Iterable[dict]) -> str:
     return "".join(yolo_line(b["class_index"], (b["cx"], b["cy"], b["w"], b["h"])) + "\n" for b in boxes)
 
 
+def square_crop_box(x1: int, y1: int, x2: int, y2: int, width: int, height: int,
+                    pad_ratio: float, min_side: int = 0) -> tuple[int, int, int, int]:
+    """Same arithmetic as model_registry.square_crop_box. Square crop centred on the box: side = the longer side of the box × (1 + 2·pad_ratio), at
+    least `min_side`, at most the shorter side of the frame; slid back inside the frame when it
+    sticks out, so it stays square. The classifier then sees the whole object with the road around
+    it — a plain padded crop of a wide pothole loses both ends in the classifier's centre crop."""
+    side = int(round(max(x2 - x1, y2 - y1) * (1.0 + 2.0 * pad_ratio)))
+    side = max(1, min(max(side, int(min_side)), width, height))
+    sx = int(round((x1 + x2) / 2.0 - side / 2.0))
+    sy = int(round((y1 + y2) / 2.0 - side / 2.0))
+    sx = min(max(0, sx), width - side)
+    sy = min(max(0, sy), height - side)
+    return sx, sy, sx + side, sy + side
+
+
 def crop_box(x1: float, y1: float, x2: float, y2: float, width: int, height: int,
-             pad_ratio: Optional[float] = None, pad_px: Optional[int] = None) -> tuple[int, int, int, int]:
-    """Padded crop clipped to the frame — the same padding as
+             pad_ratio: Optional[float] = None, pad_px: Optional[int] = None,
+             square: bool = False, min_side: int = 0) -> tuple[int, int, int, int]:
+    """Padded crop clipped to the frame — the same crop as
     app.modules.m05_ai_detection.model_registry.crop_box (card crop_pad_ratio of the box size,
-    else crop_pad_px, else 20 px)."""
+    else crop_pad_px, else 20 px; `square` = the card's crop_square)."""
     x1, y1, x2, y2 = int(round(x1)), int(round(y1)), int(round(x2)), int(round(y2))
+    if square:
+        return square_crop_box(x1, y1, x2, y2, width, height, pad_ratio or 0.0, min_side)
     if pad_ratio is not None:
         px, py = int(round(pad_ratio * (x2 - x1))), int(round(pad_ratio * (y2 - y1)))
     else:

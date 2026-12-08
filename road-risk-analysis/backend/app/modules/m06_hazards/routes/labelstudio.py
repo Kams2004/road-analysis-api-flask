@@ -56,6 +56,9 @@ class LsSendOut(BaseModel):
     renewed:        int = Field(description="Frames reset by a later decision: their old task was replaced.")
     already_there:  int = Field(description="Frames already waiting in Label Studio.")
     not_ready:      int = Field(description="Frames whose image is not written yet (sent next time).")
+    removed:        int = Field(0, description="Tasks of frames no longer in the dataset (image gone), deleted.")
+    left:           int = Field(0, description="Frames still to review that this send left out (`limit`): "
+                                               "send again to add them.")
 
 
 class LsFetchOut(BaseModel):
@@ -84,19 +87,27 @@ async def ls_status(db: AsyncSession = Depends(get_db)):
 async def ls_send(
     detection_type: Annotated[str, Path(description="Detection type.", examples=["pothole"])],
     request: Request, db: AsyncSession = Depends(get_db), principal: Principal = Depends(get_principal),
+    limit: Annotated[Optional[int], Query(ge=1, le=50000, description="At most this many NEW tasks this time "
+                                          "(the others stay to review and go with a later send).")] = None,
+    reasons: Annotated[Optional[str], Query(description="Rejection reason codes, comma separated: the frames "
+                                            "holding a detection a person rejected for one of them are sent "
+                                            "first.", examples=["road_patch,crack_or_tyre_marks"])] = None,
 ):
     """
     Creates the type's project ("VIASafe – <type>") if needed and one task per training frame still
     `needs_box_review` (its current boxes as pre-annotations). Re-running only adds the new frames.
+    With `limit` and `reasons` a reviewer gets a first set worth boxing instead of every frame at once.
     Audited as `dataset.labelstudio_send`.
     """
     det_type = _type(detection_type, required=True)
     try:
-        out = await ls.send(db, det_type)  # type: ignore[arg-type]
+        first = await ls.frames_rejected_for(db, det_type,  # type: ignore[arg-type]
+                                             [r.strip() for r in (reasons or "").split(",") if r.strip()])
+        out = await ls.send(db, det_type, first=first, limit=limit)  # type: ignore[arg-type]
     except ls.LabelStudioError as exc:
         raise _ls_error(exc)
     await audit.record_now(request, "dataset.labelstudio_send", principal=principal, object_type="dataset",
-                           object_id=det_type, details={k: out[k] for k in ("sent", "renewed", "already_there")})
+                           object_id=det_type, details={k: out[k] for k in ("sent", "renewed", "already_there", "left")})
     return out
 
 
