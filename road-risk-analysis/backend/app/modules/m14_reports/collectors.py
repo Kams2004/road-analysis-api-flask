@@ -112,17 +112,24 @@ def filters_block(ctx: Ctx, extra: Sequence[Tuple[str, str]] = ()) -> List[Tuple
     return out
 
 
-def _map(ctx: Ctx, items: Sequence[Tuple[Optional[float], Any]], lat_of, lon_of, key_of) -> Optional[dict]:
-    pts = []
+MAP_POINTS = 400        # items drawn on the map (the table lists them all)
+
+
+def _map(ctx: Ctx, items: Sequence[Tuple[Optional[float], Any]], lat_of, lon_of, key_of,
+         name_of=lambda it: "") -> Optional[dict]:
+    """The report's map. `names` (one per point, same order) is what the console's preview shows next to
+    a point - the PDF does not print it."""
+    pts, names = [], []
     for i, (_, it) in enumerate(items, 1):
         lat, lon = lat_of(it), lon_of(it)
         if lat is not None and lon is not None:
             pts.append((lat, lon, i, key_of(it)))
+            names.append(name_of(it) or "")
     if not pts and ctx.path is None:
         return None
     keys = list(dict.fromkeys(p[3] for p in pts))
-    return {"path": ctx.path.points if ctx.path else None, "points": pts[:400],
-            "legend": [(ctx.t(k), k) for k in keys]}
+    return {"path": ctx.path.points if ctx.path else None, "points": pts[:MAP_POINTS],
+            "names": names[:MAP_POINTS], "located": len(pts), "legend": [(ctx.t(k), k) for k in keys]}
 
 
 def _console(ctx: Ctx, path: str) -> str:
@@ -259,7 +266,8 @@ def build_hazards(ctx: Ctx, kept: Sequence[tuple], covers: Dict[str, tuple], ima
         blocks.append({"kind": "para", "text": t("no_data")})
     return {
         "title": t("hazards_title"), "filters": filters_block(ctx), "kpis": kpis,
-        "map": _map(ctx, [(k, h) for k, _, h in kept], lambda h: h.latitude, lambda h: h.longitude, lambda h: h.type),
+        "map": _map(ctx, [(k, h) for k, _, h in kept], lambda h: h.latitude, lambda h: h.longitude, lambda h: h.type,
+                    lambda h: " - ".join(x for x in (h.code, h.display_location or h.road or h.town) if x)),
         "blocks": blocks,
         "methodology": [
             "Hazards are confirmed clusters of AI detections (codes HZ-...), statuses active / resolved; "
@@ -332,7 +340,7 @@ def build_community(ctx: Ctx, kept: Sequence[tuple], images: Dict[str, bytes]) -
     return {
         "title": t("community_title"), "filters": filters_block(ctx), "kpis": kpis,
         "map": _map(ctx, [(k, s) for k, _, s in kept], lambda s: s.latitude, lambda s: s.longitude,
-                    lambda s: _val(s.type)),
+                    lambda s: _val(s.type), lambda s: s.location_name or ""),
         "blocks": blocks,
         "methodology": ["Community reports (signalements) from the mobile app; duplicates merged into another report "
                         "are excluded. Validation is by the community's present / absent votes."],
@@ -401,7 +409,8 @@ def build_historical(ctx: Ctx, rows: Sequence) -> dict:
         "title": t("historical_title"), "filters": filters_block(ctx), "kpis": kpis,
         "map": _map(ctx, [(None, c) for c in top], lambda c: c.center_latitude, lambda c: c.center_longitude,
                     lambda c: "high" if c.historical_risk_score >= 0.75 else "medium"
-                    if c.historical_risk_score >= hs.HIGH_RISK_SCORE else "low"),
+                    if c.historical_risk_score >= hs.HIGH_RISK_SCORE else "low",
+                    lambda c: f"{c.road_name or c.grid_cell_id} - {c.historical_risk_score:.2f}"),
         "blocks": blocks,
         "methodology": [
             f"Cell score R = min(1, sum(weight(type) x events) / {settings.HISTORICAL_RISK_SATURATION_WEIGHT:g}) "
@@ -507,7 +516,7 @@ def build_exception_patterns(ctx: Ctx, kept: Sequence[tuple], prev: Optional[Seq
     return {
         "title": t("patterns_title"), "filters": filters_block(ctx), "kpis": kpis,
         "map": _map(ctx, [(None, z) for z in zones], lambda z: z["latitude"], lambda z: z["longitude"],
-                    lambda z: z["dominant_type"]),
+                    lambda z: z["dominant_type"], lambda z: z.get("road_name") or ""),
         "blocks": blocks,
         "methodology": [f"{m['version']}: {m['severity_rule']}",
                         f"Zones: {cfg.zone_cell_size_m:g} m cells with >= {cfg.zone_min_events} exceptions.",

@@ -238,7 +238,8 @@ def register_routes(app: FastAPI) -> None:
     # Reports: view = list / download, add = generate, delete = remove a stored report.
     # Generating also needs the view right of the module the report reads (checked per type).
     app.include_router(reports.router, prefix="/reports", tags=[doc.TAG_REPORTS],
-                       dependencies=[module_guard("reports")])
+                       dependencies=[module_guard(
+                           "reports", read_posts={"/reports/preview"})])     # the map of a report: nothing saved
     app.include_router(road_risk.router, prefix="/road-risk", tags=[doc.TAG_ROAD_RISK], dependencies=[module_guard(
         "road_risk",
         read_posts={"/road-risk/routes/preview"},          # the road through stops being drawn: nothing saved

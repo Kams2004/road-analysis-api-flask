@@ -255,6 +255,7 @@ async def client(monkeypatch):
     from app.core import settings_service
     from app.core.db.session import Base, get_db
     from app.core.storage import minio_service
+    from app.modules.m06_hazards.models.cluster_zone import ClusterZone
     from app.modules.m06_hazards.models.hazard import Hazard
     from app.modules.m08_historical.models.historical_event import HistoricalEventRecord as E
     from app.modules.m10_collision.models.vehicle import Vehicle
@@ -277,7 +278,7 @@ async def client(monkeypatch):
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(
             c, tables=[E.__table__, SystemSetting.__table__, GeneratedReport.__table__, Hazard.__table__,
-                       Signalement.__table__, Vehicle.__table__]))
+                       Signalement.__table__, Vehicle.__table__, ClusterZone.__table__]))
     Session = async_sessionmaker(engine, expire_on_commit=False)
     now = datetime.utcnow()
     async with Session() as s:
@@ -304,6 +305,7 @@ async def client(monkeypatch):
     app.dependency_overrides[get_principal] = lambda: Principal(kind="user", id="u1", label="qa@example.com",
                                                                 permissions=perms)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        c.perms = perms                    # a test changes the caller's rights by editing this dict
         yield c, store
     settings_service.clear_cache()
     await engine.dispose()
@@ -334,9 +336,82 @@ async def test_generate_list_download_delete(client):
     assert store == {} and (await c.get(f"/reports/{rep['id']}")).status_code == 404
 
 
+async def test_preview_shows_what_the_pdf_will_map_and_stores_nothing(client):
+    """The preview reads through the report's own code: same items, same numbers, same path."""
+    c, store = client
+    body = {"report_type": "driver_behaviour", "period": "30d", "types": ["SPEEDING", "HARD_BRAKING"],
+            "path": {"waypoints": LINE, "name": "Test path"}, "corridor_m": 60, "language": "en"}
+    r = await c.post("/reports/preview", json=body)
+    assert r.status_code == 200, r.text
+    pv = r.json()
+    assert pv["items"] == 2 and pv["has_map"]                                  # 4.30 is off the path
+    assert pv["path"]["name"] == "Test path" and pv["path"]["corridor_m"] == 60
+    assert pv["path"]["points"] == [list(x) for x in LINE] and pv["path"]["length_km"] == pytest.approx(11.1, abs=0.1)
+    assert pv["shown"] == len(pv["points"]) == sum(x["count"] for x in pv["legend"])
+    assert all(x["colour"].startswith("#") and x["label"] for x in pv["legend"])
+    rep = (await c.post("/reports/", json=body)).json()
+    assert rep["summary"] == pv["summary"]                                     # what was announced is what is built
+    assert len(store) == 1 and (await c.get("/reports/")).json()["total"] == 1  # the preview stored nothing
+
+    none = (await c.post("/reports/preview", json={"report_type": "driver_behaviour", "period": "7d",
+                                                   "types": ["HARSH_CORNERING"]})).json()
+    assert none["items"] == 0 and not none["has_map"] and none["points"] == [] and none["path"] is None
+    assert (await c.post("/reports/preview", json={"report_type": "hazards"})).status_code == 403
+    assert (await c.post("/reports/preview", json={"report_type": "driver_behaviour", "period": "5d"})).status_code == 422
+
+
+async def test_history_is_paged_and_cleared(client):
+    c, store = client
+    for i in range(3):
+        r = await c.post("/reports/", json={"report_type": "driver_behaviour", "title": f"R{i}", "language": "en"})
+        assert r.status_code == 201, r.text
+    page = (await c.get("/reports/?limit=2&offset=0")).json()
+    last = (await c.get("/reports/?limit=2&offset=2")).json()
+    assert page["total"] == last["total"] == 3 and len(page["items"]) == 2 and len(last["items"]) == 1
+    assert {x["title"] for x in page["items"] + last["items"]} == {"R0", "R1", "R2"}
+    assert len(store) == 3
+    r = await c.delete("/reports/")
+    assert r.status_code == 200 and r.json() == {"deleted": 3}
+    assert store == {} and (await c.get("/reports/")).json() == {"total": 0, "items": []}
+    assert (await c.delete("/reports/")).json() == {"deleted": 0}
+
+
+async def test_stored_reports_follow_the_rights_on_their_module(client):
+    """A report of a module the caller may not view is neither built, listed, read, downloaded nor deleted."""
+    c, store = client
+    c.perms["collisions"] = {"view"}
+    co = (await c.post("/reports/", json={"report_type": "collision", "language": "en"})).json()
+    xp = (await c.post("/reports/", json={"report_type": "driver_behaviour", "language": "en"})).json()
+    assert co["status"] == xp["status"] == "ready"
+    assert (await c.get("/reports/")).json()["total"] == 2 and len(store) == 2
+    by = {x["key"]: x for x in (await c.get("/reports/types")).json()}
+    assert by["collision"]["allowed"] and by["collision"]["total"] == 0
+    assert not by["hazards"]["allowed"] and by["hazards"]["types"] == [] and by["hazards"]["total"] is None
+
+    del c.perms["collisions"]                                         # the right on collisions is taken away
+    by = {x["key"]: x for x in (await c.get("/reports/types")).json()}
+    assert not by["collision"]["allowed"] and by["collision"]["total"] is None
+    assert by["driver_behaviour"]["allowed"] and by["driver_behaviour"]["total"] == 4
+    lst = (await c.get("/reports/")).json()
+    assert lst["total"] == 1 and [x["id"] for x in lst["items"]] == [xp["id"]]
+    assert (await c.get("/reports/?report_type=collision")).json() == {"total": 0, "items": []}
+    for call in (c.get(f"/reports/{co['id']}"), c.get(f"/reports/{co['id']}/download"), c.delete(f"/reports/{co['id']}")):
+        assert (await call).status_code == 404
+    assert (await c.post("/reports/", json={"report_type": "collision"})).status_code == 403
+    assert (await c.post("/reports/preview", json={"report_type": "collision"})).status_code == 403
+    assert (await c.get("/reports/options")).json()["towns"] == []    # no right on hazards or community reports
+    assert (await c.delete("/reports/")).json() == {"deleted": 1}      # clears what the caller sees, no more
+    assert len(store) == 1
+
+    c.perms["collisions"] = {"view"}                                   # the other report is still there
+    assert (await c.get(f"/reports/{co['id']}/download")).status_code == 200
+    assert (await c.get("/reports/")).json()["total"] == 1
+
+
 async def test_type_counts_follow_the_period(client):
     """What the form announces next to each type is what the PDF will list for that period."""
     c, _ = client
+    c.perms.update(detections={"view"}, historical={"view"})          # counts are shown only with the right
 
     async def counts(query=""):
         r = await c.get("/reports/types" + query)
