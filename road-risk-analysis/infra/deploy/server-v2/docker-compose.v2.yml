@@ -119,7 +119,9 @@ services:
 
   worker:
     image: viasafe-v2-api:latest
-    command: celery -A app.workers.celery_app worker -Q processing --concurrency=${WORKER_CONCURRENCY:-1} --loglevel=info
+    # the worker process is replaced once it holds more than 4 GB, so the memory a video leaves behind (about
+    # 3 GB each, measured on the test instance) goes back to the server — same setting as server-test.
+    command: celery -A app.workers.celery_app worker -Q processing --concurrency=${WORKER_CONCURRENCY:-1} --max-memory-per-child=4000000 --loglevel=info
     environment: *api-env
     volumes:
       - ../../../ai/models:/models:ro
