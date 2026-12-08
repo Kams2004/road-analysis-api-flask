@@ -1,0 +1,168 @@
+# VIASafe TEST instance — a fresh, separate stack next to production (project name: viasafe-test).
+#
+# Own Postgres / Redis / MinIO / uploads (empty at first), own images (viasafe-test-*), own ports
+# (web 23000, API 28080, media 29200, Label Studio 28085 — plain http on the server's address, no domain name).
+# Nothing of production is changed and no network is shared with it (the service names db / redis /
+# minio exist in both stacks: a shared network could send the test worker to production's Redis).
+# The Cameroon OSRM runs here too, from production's already built image; its data volume is a COPY
+# of production's (made once by install-test.sh), so nothing is downloaded or compiled again.
+#
+#   docker compose -p viasafe-test -f docker-compose.test.yml --env-file .env up -d --build
+#   docker compose -p viasafe-test -f docker-compose.test.yml --env-file .env down        (data kept)
+#   … down -v                                                                            (data removed)
+#
+# Server layout: ~/viasafe-test/{backend,web,infra,ai/models} (same as ~/viasafe-v2).
+
+name: viasafe-test
+
+x-api-env: &api-env
+  DATABASE_URL: postgresql+asyncpg://viasafe:${DB_PASSWORD}@db:5432/viasafe
+  REDIS_URL: redis://redis:6379/2
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  OSRM_BASE_URL: http://osrm:5000
+  MINIO_ENDPOINT: minio:9000
+  MINIO_ACCESS_KEY: ${MINIO_USER}
+  MINIO_SECRET_KEY: ${MINIO_PASSWORD}
+  MINIO_SECURE: "false"
+  AUTH_ENFORCED: "true"
+  SECRET_KEY: ${SECRET_KEY}
+  BOOTSTRAP_ADMIN_EMAIL: ${ADMIN_EMAIL}
+  BOOTSTRAP_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+  HISTORICAL_YMANE_SYNC_ENABLED: "false"
+  TEMP_DIR: /tmp/road_analysis
+  WEB_BASE_URL: ${WEB_URL}
+  MEDIA_PUBLIC_URL: ${MEDIA_URL:-}               # image links of the PDF reports: the public media port
+  CLOUD_OAUTH_BASE_URL: http://localhost:3000
+  OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: viasafe
+      POSTGRES_USER: viasafe
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U viasafe -d viasafe"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  osrm:
+    image: viasafe-v2-osrm:cameroon      # production's image, reused as it is (never rebuilt here)
+    pull_policy: never
+    environment:
+      OSRM_REGION: cameroon
+    volumes:
+      - osrm_data:/data
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    pull_policy: never
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "0.0.0.0:${MEDIA_PORT:-29200}:9000"
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../../../backend
+    image: viasafe-test-api:latest
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1 --timeout-keep-alive 15
+    environment: *api-env
+    volumes:
+      - ../../../ai/models:/models:ro
+      - ../../secrets:/app/secrets:ro
+      - uploads:/tmp/road_analysis
+      - ocr_models:/root/.paddleocr
+      - osrm_data:/osm:ro
+    ports:
+      - "0.0.0.0:${API_PORT:-28080}:8080"
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  worker:
+    image: viasafe-test-api:latest
+    # the worker process is replaced once it holds more than 4 GB, so the memory a video leaves behind (44 GB
+    # after 13 videos on 30 Nov 2026) goes back to the server. Not --max-tasks-per-child=1: it also replaced the
+    # process after every 20 ms housekeeping task (5 s each to start), which delayed the videos by minutes.
+    command: celery -A app.workers.celery_app worker -Q processing --concurrency=${WORKER_CONCURRENCY:-1} --max-memory-per-child=4000000 --loglevel=info
+    environment: *api-env
+    volumes:
+      - ../../../ai/models:/models:ro
+      - ../../secrets:/app/secrets:ro
+      - uploads:/tmp/road_analysis
+      - ocr_models:/root/.paddleocr
+    depends_on: [api]
+    restart: unless-stopped
+
+  beat:
+    image: viasafe-test-api:latest
+    command: celery -A app.workers.celery_app beat --loglevel=info -s /tmp/celerybeat-schedule
+    environment: *api-env
+    depends_on: [api]
+    restart: unless-stopped
+
+  # Box review of the training data (web console → Training data → "Send to Label Studio"): its own Label
+  # Studio, own data volume and own login — production's is never used. Settings + admin login + API token:
+  # ~/viasafe-test/infra/secrets/labelstudio.env (made once by install-test.sh, chmod 600; the API reads the
+  # same file through /app/secrets). Production's image, already on the server. Capped at 2 CPUs / 2 GB.
+  labelstudio:
+    image: heartexlabs/label-studio:1.23.2
+    pull_policy: never
+    env_file: ../../secrets/labelstudio.env
+    environment:                      # its public address (links, CSRF) — set by install-test.sh
+      LABEL_STUDIO_HOST: ${LS_PUBLIC_URL}
+      CSRF_TRUSTED_ORIGINS: ${LS_PUBLIC_URL}
+    volumes:
+      - ls_data:/label-studio/data
+    ports:
+      - "0.0.0.0:${LS_PORT:-28085}:8080"
+    mem_limit: 2g
+    cpus: 2
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../../../web
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
+    image: viasafe-test-web:latest
+    environment:
+      API_URL: http://api:8080
+      MINIO_URL: http://minio:9000
+      COOKIE_SECURE: "false"
+    ports:
+      - "0.0.0.0:${WEB_PORT:-23000}:3001"
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  ocr_models:
+  db_data:
+  minio_data:
+  uploads:
+  osrm_data:
+  ls_data:
