@@ -66,7 +66,7 @@ async def snapshot(db: AsyncSession, area: Area = None, distinct_subtype_types=(
     pairs = 0
     by_type: dict = {}
     for r in rows:
-        key = (r.type, r.subtype if r.type in distinct_subtype_types else None)
+        key = (r.type, hazard_service.subtype_key(r.type, r.subtype, distinct_subtype_types))
         lat, lon = position(r)  # type: ignore[misc]
         by_type.setdefault(key, []).append((lat, lon, r.hazard_id))
     for group in by_type.values():
@@ -93,8 +93,8 @@ async def cluster_pairs_within_radius(db: AsyncSession, ctx, area: Area = None) 
     n = 0
     for i, a in enumerate(hazards):
         for b in hazards[i + 1:]:
-            if a.type != b.type or (a.type in ctx.distinct_subtype_types and
-                                    (a.subtype or None) != (b.subtype or None)):
+            if a.type != b.type or (hazard_service.subtype_key(a.type, a.subtype, ctx.distinct_subtype_types) !=
+                                    hazard_service.subtype_key(b.type, b.subtype, ctx.distinct_subtype_types)):
                 continue
             if _haversine_m(a.latitude, a.longitude, b.latitude, b.longitude) <= max(radius[a.id], radius[b.id]):
                 n += 1

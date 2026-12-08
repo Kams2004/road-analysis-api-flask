@@ -287,7 +287,8 @@ async def reference_headings(db: AsyncSession, members: Sequence, cache: dict, l
 def _within(det, hazard: Hazard, radius_m: float, distinct_subtype_types) -> bool:
     if det.type != hazard.type or det.latitude is None or det.longitude is None:
         return False
-    if hazard.type in distinct_subtype_types and (hazard.subtype or None) != (det.subtype or None):
+    from app.modules.m06_hazards.hazard_service import subtype_key
+    if subtype_key(hazard.type, hazard.subtype, distinct_subtype_types) != subtype_key(det.type, det.subtype, distinct_subtype_types):
         return False
     from app.modules.m06_hazards.object_position import position
     lat, lon = position(det)  # type: ignore[misc]   # estimated object position, else the vehicle's

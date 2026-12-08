@@ -103,8 +103,12 @@ def same_observation(a: Any, b: Any, distinct_subtype_types: Sequence[str] = ("t
     """The identity rule of the module docstring."""
     if not (a.type == b.type or _kinds(a, "type") & _kinds(b, "type")):
         return False
+    from app.modules.m06_hazards.hazard_service import SEPARATE_SUBTYPES
     if a.type in distinct_subtype_types and (a.subtype or None) != (b.subtype or None) \
             and not (_kinds(a, "subtype") & _kinds(b, "subtype")) - {None}:
+        return False
+    sep = SEPARATE_SUBTYPES.get(a.type, frozenset())        # a pothole and a degraded road: never the same
+    if a.type not in distinct_subtype_types and (a.subtype in sep) != (b.subtype in sep):
         return False
     if (a.vehicle_id or None) != (b.vehicle_id or None):
         return False

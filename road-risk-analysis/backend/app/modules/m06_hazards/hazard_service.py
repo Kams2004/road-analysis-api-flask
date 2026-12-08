@@ -107,6 +107,29 @@ def area_radius(areas: Iterable, lat: float, lon: float, det_type: str) -> Optio
     return float(override) if override else float(best.cluster_radius_m)
 
 
+# Subtypes that always form their own hazard, whatever validation.distinct_subtype_types says: a degraded
+# road (cracked / crumbling asphalt, chosen at validation) is never the same hazard as a pothole beside it.
+SEPARATE_SUBTYPES: dict[str, frozenset[str]] = {"pothole": frozenset({"degraded_road"})}
+
+
+def subtype_key(det_type: str, subtype: Optional[str], distinct_subtype_types: Sequence[str]) -> Optional[str]:
+    """The part of the subtype that decides which hazard a detection joins: the whole subtype for the
+    distinct-subtype types, a separate subtype (degraded_road) for the others, else nothing."""
+    if det_type in distinct_subtype_types:
+        return subtype or None
+    return subtype if subtype in SEPARATE_SUBTYPES.get(det_type, ()) else None
+
+
+def subtype_filter(column, subtype: str):
+    """SQL filter of a `subtype` query param: "-" = none of the separate subtypes (potholes without the
+    degraded roads), else that subtype."""
+    from sqlalchemy import or_
+    if subtype == "-":
+        separate = sorted({s for v in SEPARATE_SUBTYPES.values() for s in v})
+        return or_(column.is_(None), column.notin_(separate))
+    return column == subtype
+
+
 def pick_hazard(hazards: Iterable, lat: float, lon: float, det_type: str, subtype: Optional[str],
                 radius_m: float, distinct_subtype_types: Sequence[str]):
     """Nearest hazard of the same type (and subtype, when the type is listed
@@ -115,7 +138,7 @@ def pick_hazard(hazards: Iterable, lat: float, lon: float, det_type: str, subtyp
     for h in hazards:
         if h.type != det_type:
             continue
-        if det_type in distinct_subtype_types and (h.subtype or None) != (subtype or None):
+        if subtype_key(det_type, h.subtype, distinct_subtype_types) != subtype_key(det_type, subtype, distinct_subtype_types):
             continue
         d = _haversine_m(lat, lon, h.latitude, h.longitude)
         if d <= radius_m and (best_d is None or d < best_d):
@@ -244,7 +267,7 @@ async def _new_cluster(db: AsyncSession, det: Detection, ctx: ClusterContext, st
     res = ctx.resolve(lat, lon, det.type)
     hazard = Hazard(
         number=number, code=code, type=det.type,
-        subtype=det.subtype if det.type in ctx.distinct_subtype_types else None,
+        subtype=subtype_key(det.type, det.subtype, ctx.distinct_subtype_types),
         status=status, latitude=lat, longitude=lon,
         radius_m=res.radius_m, cluster_zone_id=res.zone_id, cluster_zone_name=res.zone_name,
         cluster_environment=res.environment,
@@ -330,7 +353,8 @@ def merge_pair(hazards: Sequence, radius_of, distinct_subtype_types: Sequence[st
         for dup in ordered[i + 1:]:
             if dup.type != keep.type:
                 continue
-            if keep.type in distinct_subtype_types and (dup.subtype or None) != (keep.subtype or None):
+            if subtype_key(keep.type, keep.subtype, distinct_subtype_types) != \
+                    subtype_key(dup.type, dup.subtype, distinct_subtype_types):
                 continue
             if _haversine_m(keep.latitude, keep.longitude, dup.latitude, dup.longitude) <= \
                     max(radii[keep.id], radii[dup.id]):

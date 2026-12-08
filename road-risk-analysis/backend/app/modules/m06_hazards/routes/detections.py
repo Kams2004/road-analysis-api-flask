@@ -80,7 +80,7 @@ class DetectionFilters:
     def __init__(
         self,
         type:            Optional[str] = Query(None, description="Detection class, e.g. `pothole`, `traffic_sign`, `speed_bump`.", examples=["pothole"]),
-        subtype:         Optional[str] = Query(None, description="Detection subtype (e.g. the traffic-sign class)."),
+        subtype:         Optional[str] = Query(None, description="Detection subtype (e.g. the traffic-sign class); `-` = none of the separate subtypes (potholes without the degraded roads)."),
         job_id:          Optional[str] = Query(None, description="Only detections produced by this job (UUID)."),
         hazard_id:       Optional[str] = Query(None, description="Only detections that belong to this hazard / cluster (UUID)."),
         clustered:       Optional[bool] = Query(None, description="`true` = only detections in a cluster, `false` = only those without one (no position yet)."),
@@ -106,7 +106,7 @@ class DetectionFilters:
 
     def apply(self, q):
         if self.type:            q = q.where(Detection.type == self.type)
-        if self.subtype:         q = q.where(Detection.subtype == self.subtype)
+        if self.subtype:         q = q.where(hazard_service.subtype_filter(Detection.subtype, self.subtype))
         if self.job_id:          q = q.where(Detection.job_id == self.job_id)
         if self.hazard_id:       q = q.where(Detection.hazard_id == self.hazard_id)
         if self.clustered is not None:
@@ -550,7 +550,7 @@ async def get_clusters(
         Detection.longitude.isnot(None),
     )
     if body.type:    q = q.where(Detection.type    == body.type)
-    if body.subtype: q = q.where(Detection.subtype == body.subtype)
+    if body.subtype: q = q.where(hazard_service.subtype_filter(Detection.subtype, body.subtype))
     if body.job_id:  q = q.where(Detection.job_id  == body.job_id)
 
     detections = (await db.execute(q)).scalars().all()

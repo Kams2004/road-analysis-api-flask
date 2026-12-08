@@ -142,7 +142,7 @@ async def list_hazards(
     type:      Optional[str] = Query(None, description="Detection type, e.g. `pothole`.", examples=["pothole"]),
     has_pending: Optional[bool] = Query(None, description="Only hazards that have (true) / have no (false) member "
                                                           "detections still awaiting a decision."),
-    subtype:   Optional[str] = Query(None, description="Detection subtype."),
+    subtype:   Optional[str] = Query(None, description="Detection subtype; `-` = none of the separate subtypes (potholes without the degraded roads)."),
     country:   Optional[str] = Query(None, description="Country (case-insensitive exact match)."),
     city:      Optional[str] = Query(None, description="City (case-insensitive exact match).", examples=["Douala"]),
     town:      Optional[str] = Query(None, description="Reverse-geocoded town (case-insensitive exact match).",
@@ -181,7 +181,7 @@ async def list_hazards(
                                           Detection.review_status.in_(hazard_service.UNREVIEWED_STATUSES)).exists()
         q = q.where(pend if has_pending else ~pend)
     if type:      q = q.where(Hazard.type == type)
-    if subtype:   q = q.where(Hazard.subtype == subtype)
+    if subtype:   q = q.where(hazard_service.subtype_filter(Hazard.subtype, subtype))
     if country:   q = q.where(Hazard.country.ilike(country))
     if city:      q = q.where(Hazard.city.ilike(city))
     if town:      q = q.where(Hazard.town.ilike(town))
@@ -467,7 +467,7 @@ _REVIEWABLE = (HazardStatus.candidate.value, HazardStatus.active.value, HazardSt
             responses=errors(err(422, "invalid_sort", "Unknown sort 'foo'.", allowed=list(_REVIEW_SORTS))))
 async def review_queue(
     type:    Optional[str] = Query(None, description="Detection type.", examples=["pothole"]),
-    subtype: Optional[str] = Query(None, description="Detection subtype."),
+    subtype: Optional[str] = Query(None, description="Detection subtype; `-` = none of the separate subtypes (potholes without the degraded roads)."),
     job_id:  Optional[str] = Query(None, description="Only clusters with an unreviewed detection of this job."),
     search:  Optional[str] = Query(None, description="Text in the cluster code or its place."),
     sort:    str = Query("-pending_count", description="`-pending_count`, `-last_detected_at`, `-max_confidence`, "
@@ -497,7 +497,7 @@ async def review_queue(
                  .correlate(Hazard).scalar_subquery())
     q = select(Hazard).where(Hazard.status.in_(_REVIEWABLE), select(Detection.id).where(*member_cond).exists())
     if type:    q = q.where(Hazard.type == type)
-    if subtype: q = q.where(Hazard.subtype == subtype)
+    if subtype: q = q.where(hazard_service.subtype_filter(Hazard.subtype, subtype))
     if search:
         s_ = search.strip()
         q = q.where(or_(Hazard.code.ilike(f"%{s_}%"), Hazard.location_name.ilike(f"%{s_}%"),
@@ -513,7 +513,7 @@ async def review_queue(
         q.where(Hazard.status == HazardStatus.candidate.value).subquery()))).scalar() or 0
     uq = select(func.count(Detection.id)).where(Detection.hazard_id.is_(None), Detection.review_status.in_(unreviewed))
     if type:    uq = uq.where(Detection.type == type)
-    if subtype: uq = uq.where(Detection.subtype == subtype)
+    if subtype: uq = uq.where(hazard_service.subtype_filter(Detection.subtype, subtype))
     if job_id:  uq = uq.where(Detection.job_id == job_id)
     unclustered = (await db.execute(uq)).scalar() or 0
 

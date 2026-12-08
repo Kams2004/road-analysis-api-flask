@@ -62,7 +62,7 @@ SEED_REASONS: list[tuple[str, str, str, str, str]] = [
     ("speed_bump", "marking_or_crossing", "Road marking / pedestrian crossing", "Painted road marking or zebra crossing misidentified as a speed bump", FP),
     # ── parked vehicle (rules of app.modules.m05_ai_detection.parked_vehicle) ────
     # "not parked" verdicts are negatives of the parked-vehicle classifier.
-    ("parked_vehicle", "ai_off_road",       "Off the road",       "Automatically rejected: the vehicle stands too far from the road (yard, garage, fuel station, car park)", FP),
+    ("parked_vehicle", "ai_off_road",       "Off the road",       "The whole vehicle is clearly away from the road (yard, garage, fuel station, car park, in front of a shop, behind a ditch) — also set automatically when it stands too far from the road. A vehicle with any part on the tarmac or on the edge right next to it is validated instead", FP),
     ("parked_vehicle", "ai_not_grounded",   "Not a real vehicle", "Automatically rejected: the vehicle does not stand on the ground (billboard / poster, car on a carrier, reflection)", FP),
     ("parked_vehicle", "ai_traffic_queue",  "Traffic queue",      "Automatically rejected: vehicle stopped in traffic ahead of us, not parked", FP),
     ("parked_vehicle", "ai_moving_vehicle", "Moving vehicle",     "Rejected: the vehicle was moving (same direction or oncoming), not parked", FP),
