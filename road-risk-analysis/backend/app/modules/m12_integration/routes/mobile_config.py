@@ -30,11 +30,18 @@ class MobileCollisionOut(BaseModel):
                                                    examples=[{"head_on": 1.0, "crossing": 1.0, "same_direction": 1.0}])
 
 
+class MobileHazardOut(BaseModel):
+    """What the app needs from the settings section `hazard_lifecycle`."""
+    vote_max_distance_m: float = Field(..., description="A driver's vote on an AI hazard is refused farther than "
+                                                        "this from it (metres).", examples=[300.0])
+
+
 class MobileConfigOut(BaseModel):
     """Runtime configuration of the mobile app, one object per settings section."""
     mobile: MobileSettings = Field(..., description="Settings section `mobile` — distances (m) and alert cooldown (s).")
     community: CommunitySettings = Field(..., description="Settings section `community` — community-report voting "
                                                           "and expiry rules.")
+    hazard_lifecycle: MobileHazardOut
     collision: MobileCollisionOut
 
 
