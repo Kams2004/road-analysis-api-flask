@@ -269,6 +269,7 @@ async def new_job(db: AsyncSession, *, filename: str, source_type: str, enabled:
 def enqueue(job: Job) -> str:
     """Send the job to the processing queue under a fresh task id (stored on
     the job — the caller commits). Raises when the broker is unreachable."""
+    import app.workers.celery_app  # noqa: F401  first: it loads the task modules in the order they need
     from app.workers.job_tasks import process_video
     task_id = str(uuid.uuid4())
     job.celery_task_id = task_id

@@ -14,7 +14,13 @@ from pathlib import Path
 from celery.exceptions import Retry
 
 from app.modules.m07_ingestion import job_slots
-from app.workers.job_tasks import CAPACITY_RETRY_S, TEMP_DIR, _acquire, _run
+# Only names job_tasks defines BEFORE it imports celery_app: when the API imports job_tasks first (an
+# upload being queued), celery_app — and through it this module — loads in the middle of job_tasks.
+# `_acquire` is defined after that point: asked for here, every upload failed with "Could not queue
+# the job: cannot import name '_acquire'" (imports from a drive are queued by the worker, where
+# celery_app loads first, and were not affected).
+from app.workers import job_tasks
+from app.workers.job_tasks import CAPACITY_RETRY_S, TEMP_DIR, _run
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -29,7 +35,7 @@ def road_analysis(self, job_id: str, requested_by: str = None, download: bool = 
     acquired = False
     try:
         capacity = _run(lambda db: _capacity(db))
-        acquired = _acquire(r, key, capacity)
+        acquired = job_tasks._acquire(r, key, capacity)
         if not acquired:
             raise self.retry(countdown=CAPACITY_RETRY_S, max_retries=None)
         return _run(lambda db: _analyse(db, job_id, requested_by, download))
