@@ -138,6 +138,15 @@ def world(monkeypatch):
             await vehicle_service.record_ping(self.db, vid, VehicleType.private, point[0], point[1], speed, heading,
                                               ts or datetime.now(timezone.utc), accuracy, None)
 
+        async def settle(self, vid, point, speed, heading, accuracy=None, fixes=4):
+            """A unit that has been driving there for a few seconds: `fixes` pings one second apart, the
+            last one now at `point` — what the lane rules need (one GPS fix cannot tell a lane)."""
+            now = datetime.now(timezone.utc)
+            for k in range(fixes - 1, -1, -1):
+                p = geo.destination(*point, (heading + 180.0) % 360.0, speed * k) if speed > 0.5 else point
+                await self.ping(vid, p, speed, heading, accuracy, ts=now - timedelta(seconds=k))
+                await self.chain(vid)
+
         async def chain(self, vid):
             state = await road_state_service.compute_and_store(vid, self.db)
             traj = await trajectory_service.compute_and_store(vid, state)
@@ -169,10 +178,10 @@ def north(d, base=KAMBO):
 
 # ── layer 1 scenarios ────────────────────────────────────────────────────────
 
-async def test_head_on_same_lane_without_accuracy_alerts(world):
+async def test_head_on_same_lane_alerts(world):
     world.use(ew_road())
-    await world.ping("A", east(-30), 10.0, 90.0)              # no accuracy_m
-    await world.ping("B", east(30), 10.0, 270.0)
+    await world.settle("A", east(-30), 10.0, 90.0, accuracy=4.0)       # both on the same line
+    await world.settle("B", east(30), 10.0, 270.0, accuracy=4.0)
     alerts = await world.both("A", "B")
     assert len(alerts) == 1
     a = alerts[0]
@@ -180,12 +189,24 @@ async def test_head_on_same_lane_without_accuracy_alerts(world):
     assert a.encounter == "head_on" and a.context_index == 0.0 and a.context_reasons == []
 
 
-async def test_head_on_keeping_right_without_accuracy_is_passing(world):
+async def test_head_on_keeping_right_is_passing(world):
     world.use(ew_road())
     # each 1.8 m to the right of its direction of travel (eastbound south, westbound north)
-    await world.ping("A", north(-1.8, east(-30)), 10.0, 90.0)
-    await world.ping("B", north(1.8, east(30)), 10.0, 270.0)
+    await world.settle("A", north(-1.8, east(-30)), 10.0, 90.0, accuracy=4.0)
+    await world.settle("B", north(1.8, east(30)), 10.0, 270.0, accuracy=4.0)
     assert await world.both("A", "B") == []
+
+
+@pytest.mark.parametrize("b_side", [1.8, -1.8])
+async def test_oncoming_without_lane_evidence_is_shown_not_announced(world, b_side):
+    # No accuracy in the pings (10 m assumed) and one fix each: nothing says whether they share a lane.
+    # Passing (b keeps right) or head-on (b on the wrong side), the pair is held at MONITOR.
+    world.use(ew_road())
+    await world.ping("A", north(-1.8, east(-30)), 10.0, 90.0)
+    await world.ping("B", north(b_side, east(30)), 10.0, 270.0)
+    alerts = await world.both("A", "B")
+    assert [a.level for a in alerts] == [AlertLevel.MONITOR]
+    assert "lanes not told apart" in alerts[0].reason
 
 
 async def test_queue_at_a_red_light_does_not_alert(world):
@@ -201,8 +222,8 @@ async def test_queue_at_a_red_light_does_not_alert(world):
 
 async def test_fast_approach_on_a_stopped_queue_alerts(world):
     world.use(ew_road())
-    await world.ping("B", KAMBO, 0.0, 90.0, accuracy=5.0)
-    await world.ping("A", east(-25), 15.0, 90.0, accuracy=5.0)          # 54 km/h, 25 m behind: cannot stop
+    await world.settle("B", KAMBO, 0.0, 90.0, accuracy=5.0)
+    await world.settle("A", east(-25), 15.0, 90.0, accuracy=5.0)        # 54 km/h, 25 m behind: cannot stop
     alerts = await world.both("A", "B")                                 # once the driver has reacted
     assert [a.level for a in alerts] == [AlertLevel.CRITICAL]
     assert "stopped vehicle ahead" in alerts[0].reason
@@ -213,8 +234,8 @@ async def test_a_stopped_vehicle_is_announced_early_enough_to_brake(world, behin
     # 54 km/h towards a stopped car: 1.5 s of delivery + reaction at full speed (22 m) come first,
     # then comfortable braking — the first warning comes ~60 m before it, not at 25 m.
     world.use(ew_road())
-    await world.ping("B", KAMBO, 0.0, 90.0, accuracy=5.0)
-    await world.ping("A", east(-behind_m), 15.0, 90.0, accuracy=5.0)
+    await world.settle("B", KAMBO, 0.0, 90.0, accuracy=5.0)
+    await world.settle("A", east(-behind_m), 15.0, 90.0, accuracy=5.0)
     alerts = await world.both("A", "B")
     assert [a.level for a in alerts] == ([level] if level else [])
 
@@ -230,11 +251,21 @@ async def test_stopped_vehicle_with_noisy_heading_is_a_queue_not_a_head_on(world
 
 async def test_fast_approach_on_a_stopped_vehicle_with_noisy_heading_alerts(world):
     world.use(ew_road())
-    await world.ping("B", KAMBO, 0.3, 270.0, accuracy=15.0)
-    await world.ping("A", east(-25), 15.0, 90.0, accuracy=5.0)         # 54 km/h, 25 m behind
+    await world.settle("B", KAMBO, 0.3, 270.0, accuracy=5.0)
+    await world.settle("A", east(-25), 15.0, 90.0, accuracy=5.0)       # 54 km/h, 25 m behind
     alerts = await world.both("A", "B")
     assert [a.level for a in alerts] == [AlertLevel.CRITICAL]
     assert alerts[0].encounter == "stationary" and "stopped vehicle ahead" in alerts[0].reason
+
+
+async def test_stopped_vehicle_with_a_poor_gps_is_a_warning_not_an_emergency(world):
+    # Its GPS is ±15 m: it may be in the lane or on the verge. Said (WARNING), never as CRITICAL.
+    world.use(ew_road())
+    await world.settle("B", KAMBO, 0.3, 270.0, accuracy=15.0)
+    await world.settle("A", east(-25), 15.0, 90.0, accuracy=5.0)
+    alerts = await world.both("A", "B")
+    assert [a.level for a in alerts] == [AlertLevel.WARNING]
+    assert "near the path" in alerts[0].reason
 
 
 async def test_vehicle_parked_beside_the_lane_does_not_alert(world):
@@ -287,8 +318,8 @@ def seed_risky_cell(fake, point):
 
 async def _head_on_warning(world):
     world.use(ew_road())
-    await world.ping("A", east(-120), 10.0, 90.0, accuracy=5.0)        # meet in 12 s → WARNING physically
-    await world.ping("B", east(120), 10.0, 270.0, accuracy=5.0)
+    await world.settle("A", east(-120), 10.0, 90.0, accuracy=4.0)      # meet in 12 s → WARNING physically
+    await world.settle("B", east(120), 10.0, 270.0, accuracy=4.0)
     return await world.both("A", "B")
 
 
@@ -360,8 +391,8 @@ async def test_pair_is_evaluated_once_per_pair_of_fixes(world, monkeypatch):
 
 async def test_transitions_are_published_for_both_vehicles(world):
     world.use(ew_road())
-    await world.ping("A", east(-30), 10.0, 90.0, accuracy=5.0)
-    await world.ping("B", east(30), 10.0, 270.0, accuracy=5.0)
+    await world.settle("A", east(-30), 10.0, 90.0, accuracy=4.0)
+    await world.settle("B", east(30), 10.0, 270.0, accuracy=4.0)
     (a,) = await world.both("A", "B")
     by_channel = {}
     for channel, data in world.redis.published:

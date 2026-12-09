@@ -61089,6 +61089,60 @@
             "title": "Lateral Offset M",
             "description": "Signed GPS offset from the centreline, metres (+ = right of the direction of travel)."
           },
+          "lateral_samples": {
+            "type": "integer",
+            "title": "Lateral Samples",
+            "description": "Fixes the lane position (`lateral_offset_m`) is the mean of (`collision.lane_window_s`).",
+            "default": 1
+          },
+          "lateral_error_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lateral Error M",
+            "description": "Standard error of `lateral_offset_m`, metres (null: from the GPS accuracy of the single fix)."
+          },
+          "raw_latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Latitude",
+            "description": "Where the device is (not snapped to the road), latitude — the mean of its last fixes while stopped."
+          },
+          "raw_longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Longitude",
+            "description": "Same, longitude."
+          },
+          "position_samples": {
+            "type": "integer",
+            "title": "Position Samples",
+            "description": "Fixes `raw_latitude` / `raw_longitude` are the mean of.",
+            "default": 1
+          },
+          "recently_moving": {
+            "type": "boolean",
+            "title": "Recently Moving",
+            "description": "Stopped now, but driving within the last 30 s (a queue, a red light): its direction of travel is known.",
+            "default": false
+          },
           "gps_accuracy_m": {
             "anyOf": [
               {
@@ -62537,6 +62591,18 @@
             ],
             "title": "Required Decel Mps2",
             "description": "Closing on a stopped vehicle: deceleration needed to stop short of it, m/s² (99 = already too close)."
+          },
+          "level_rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Rule",
+            "description": "Set when the level does not come from the distance / time thresholds: `ceiling` (held down — lanes not told apart, crossing seconds apart, walking pace, stopped vehicle not surely in the path or silent) or `following` (following distance). The context then neither widens nor raises a ceiling."
           },
           "context_index": {
             "type": "number",

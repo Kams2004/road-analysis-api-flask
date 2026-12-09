@@ -68,6 +68,9 @@ def _new_conflict_id(now: datetime) -> str:
 def _reason_text(conflict: VehicleConflict, level: AlertLevel) -> str:
     if level == AlertLevel.SAFE:
         return "no significant predicted conflict"
+    if conflict.level_rule and conflict.reason:
+        # the level comes from a rule of its own (following distance, a ceiling): its reason says which
+        return conflict.reason[0].upper() + conflict.reason[1:]
     parts = []
     relation = conflict.road_relation
     if relation == "same_road" or (relation is None and (conflict.segment_overlap_ahead or conflict.same_current_segment)):

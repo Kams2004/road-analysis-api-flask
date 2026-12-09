@@ -207,6 +207,10 @@ class Settings(BaseSettings):
     TRAJECTORY_MAX_SPEED_MPS_DEFAULT: float = 40.0
     TRAJECTORY_MAX_ACCEL_MPS2: float = 3.5   # hard acceleration ceiling
     TRAJECTORY_MAX_DECEL_MPS2: float = 6.0   # hard braking ceiling (magnitude)
+    # A vehicle that accelerates is predicted to go on for this long, then to hold its speed: a queue
+    # that starts moving does not accelerate for the whole 15 s horizon (it looked like every vehicle
+    # was about to run into the one ahead, already at its cruising speed). Braking is kept to the stop.
+    TRAJECTORY_ACCEL_HOLD_S: float = 3.0
 
     # Acceleration derived from consecutive speed samples (when the device
     # doesn't report acceleration directly) is only trusted within this

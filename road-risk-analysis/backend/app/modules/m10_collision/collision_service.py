@@ -59,6 +59,7 @@ _RISK_SEVERITY = {
 
 
 _PAIR_LOCK_S = 2
+_PAIR_REUSE_S = 1.0
 _PAIR_WAIT_S = 0.3
 _PAIR_POLL_S = 0.05
 
@@ -212,7 +213,8 @@ async def compute_and_store(
     for candidate in candidates:
         other_id = candidate["vehicle_id"]
         try:
-            other_trajectory = await trajectory_service.get_trajectory(other_id, db)
+            # as it is NOW, not as it was predicted at the other vehicle's last fix
+            other_trajectory = await trajectory_service.at_now(other_id, db)
         except road_state_service.NoTelemetryError:
             # Vanished between being found as a candidate and being fetched
             # (dropped out of the live set) — skip it, don't fail the report.
@@ -260,6 +262,11 @@ async def _cached_pair(r, own_id: str, own: Trajectory, other_id: str, other: Tr
         data = json.loads(raw)
         if data.get("ts", {}).get(own_id) != _ts(own) or data.get("ts", {}).get(other_id) != _ts(other):
             return None                       # either vehicle sent a newer fix → re-evaluate
+        # The same two fixes a moment later are not the same situation: both vehicles have moved on.
+        # Reused only by the other vehicle's pipeline of the same instant.
+        at = data.get("at")
+        if at is None or (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds() > _PAIR_REUSE_S:
+            return None
         return orient(VehicleConflict.model_validate(data["conflict"]), own_id)
     except (ValueError, KeyError, TypeError):
         return None
@@ -312,6 +319,7 @@ async def assess_pair(own_id: str, own: Trajectory, own_live: dict, other_id: st
             canonical = orient(conflict, a)
             await r.set(_pair_key(own_id, other_id), json.dumps({
                 "ts": {own_id: _ts(own), other_id: _ts(other)},
+                "at": datetime.now(timezone.utc).isoformat(),
                 "conflict": json.loads(canonical.model_dump_json()),
             }), ex=max(1, int(math.ceil(cfg.pair_cache_ttl_s))))
         if locked:

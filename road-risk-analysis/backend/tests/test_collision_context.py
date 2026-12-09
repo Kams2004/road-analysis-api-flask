@@ -398,3 +398,42 @@ def test_partial_context_patch_keeps_the_rest():
     cfg = thresholds.CollisionSettings(**merged)
     assert cfg.context.max_widening == 0.3 and cfg.context.weights["night"] == 0.0
     assert cfg.context.weights["history"] == 0.35
+
+
+# ── lane position over several fixes (trajectory/lane.py) ────────────────────
+
+def _lane_samples(offsets, accuracy=5.0, step_s=1.0):
+    from datetime import datetime, timedelta, timezone
+    from app.modules.m10_collision.trajectory.lane import LaneSample
+    now = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc)
+    return [LaneSample(now - timedelta(seconds=i * step_s), off, 90.0, f"seg{i}", accuracy, 4.0, 9.7, 15.0)
+            for i, off in enumerate(offsets)]          # newest first; another segment id at every fix
+
+
+def test_lane_position_is_the_mean_of_the_fixes_whatever_their_segment():
+    from app.modules.m10_collision.trajectory import lane
+    est = lane.estimate(_lane_samples([1.9, 1.6, 1.8, 1.7, 1.75, 1.75]), 6.0, 10.0, 0.15)
+    assert est.samples == 6 and est.offset_m == pytest.approx(1.75, abs=0.01)
+    assert est.error_m == pytest.approx(0.75)            # never under 15 % of the 5 m accuracy
+    # one fix alone: half its accuracy
+    assert lane.estimate(_lane_samples([1.8]), 6.0, 10.0, 0.15).error_m == pytest.approx(2.5)
+    # a fix too imprecise to say anything: no lane
+    assert lane.estimate(_lane_samples([1.8, 1.7], accuracy=25.0), 6.0, 10.0, 0.15).samples == 0
+
+
+def test_lane_change_restarts_the_mean():
+    from app.modules.m10_collision.trajectory import lane
+    # moved to the other lane two fixes ago (quiet GPS): only the new lane counts, the fix taken halfway too
+    est = lane.estimate(_lane_samples([-1.75, -1.75, 0.0, 1.75, 1.75, 1.75]), 6.0, 10.0, 0.15)
+    assert est.offset_m == pytest.approx(-1.75) and est.samples == 2
+    # a noisy GPS: the same step is noise, everything is kept
+    noisy = [-1.2, 3.9, 0.4, 4.1, -0.6, 2.9, 1.0]
+    est = lane.estimate(_lane_samples(noisy), 8.0, 10.0, 0.15)
+    assert est.samples == len(noisy) and est.error_m > 0.7
+
+
+def test_lane_estimate_survives_an_odd_newest_fix():
+    from app.modules.m10_collision.trajectory import lane
+    # the newest fix is the outlier of the newest three: it used to leave no fix at all (division by zero)
+    est = lane.estimate(_lane_samples([4.5, 1.7, 1.8, 1.75, 1.7]), 6.0, 10.0, 0.15)
+    assert est.samples == 4 and est.offset_m == pytest.approx(1.74, abs=0.02)

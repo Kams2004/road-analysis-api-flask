@@ -100,6 +100,50 @@ These limits are scaled by `scenario_multipliers` (head-on / crossing / same dir
 
 The simulator now sends `accuracy_m: 5`.
 
+### 2.2 Rules added after the road simulation (2026-12-09)
+
+`backend/tests/test_collision_scenarios.py` drives simulated units through the whole chain, second
+after second, in 42 road situations (`tests/collision_sim.py`). It showed that the chain announced
+every real collision course, and also ordinary driving. These rules come from it.
+
+| Rule | Why | Settings |
+|------|-----|----------|
+| **The other vehicle as it is now.** Its trajectory is predicted again from its last fix with the time elapsed since (`trajectory_service.at_now`), instead of being read as cached. | The cached trajectory was up to one ping old (1 s, 3 s under 30 km/h): a vehicle ahead looked 14–25 m closer, an oncoming one as much farther. A pair assessment is reused for 1 s at most. | — |
+| **Lane position from several fixes.** A vehicle's offset from the centreline is the mean of its fixes of the last `lane_window_s`, with its standard error (spread / √n, pulled toward accuracy / 2 for few fixes, never under `lane_accuracy_floor` × accuracy). A jump or a steady drift (a change of lane) restarts it. Two vehicles are in the **same** lane / in **separate** lanes only when their separation is under / over `lane_split_m` by `lane_confidence_z` standard errors; otherwise **unknown**. | One fix cannot tell a lane. With ±1 m of GPS error 7 meetings out of 8 raised an alert, with ±2 m all of them, most CRITICAL. | `lane_window_s` 6, `lane_split_m` 1.75, `lane_confidence_z` 1, `lane_accuracy_floor` 0.15 |
+| **Opposite directions, same road**: separate lanes → passing, no alert; same lane → rated; unknown → held at `lane_unknown_level`. | Two vehicles meeting are almost always simply passing. | `lane_unknown_level` `MONITOR` (`WARNING`, or `NONE` = the former behaviour) |
+| **Same direction, same road**: clearly in the next lane → no alert. The same-direction thresholds are half the others. | Passing in the next lane and overtaking were rated as a rear-end, up to CRITICAL; every catch-up was an immediate warning 8 s ahead. | `scenario_multipliers.same_direction` 0.5 |
+| **Stopped vehicle: across the mover's path.** Its position (mean of its fixes while stopped) is placed to the right or left of the line the mover drives, against the mover's own lane position: clearly beside → no alert; clearly in the path → rated by deceleration; not sure → WARNING at most. | A vehicle parked 2 m off the lane, and one waiting at a side road's stop line, were CRITICAL for the traffic passing them. | `lane_split_m`, `lane_confidence_z` |
+| **Stopped vehicle that goes silent** stays where it stopped for `stopped_hold_s` and is announced, WARNING at most ("stopped here N s ago, not heard from since"). | About 10 s after its last fix a broken-down vehicle was invisible to the others. | `stopped_hold_s` 120 |
+| **Walking pace**: both vehicles at or under `crawl_speed_mps` → MONITOR at most. | In a stop-and-go queue every pair alerted, up to CRITICAL. | `crawl_speed_mps` 4.5 |
+| **Crossing seconds apart**: the two reach the crossing point at least `crossing_clear_gap_s` apart → MONITOR at most. | WARNING for a junction crossed 6 s after the other. | `crossing_clear_gap_s` 4 |
+| **Following distance**: same lane, same direction, above `headway_min_speed_mps`, time gap under `headway_min_s` → WARNING, even when the gap is not closing. | 10 m behind at 90 km/h was silent; when the leader brakes hard the alert can only come about a second after. | `headway_min_s` 0.7 (0 = off), `headway_min_speed_mps` 13.9 |
+| **Speed and heading from the positions** when the phone sends none. | A vehicle without speed was taken for a stopped one: a head-on with it was announced 0.7 s before the meeting. | — |
+
+A level set by one of these rules is marked `level_rule` (`ceiling` / `following`): the context
+(layer 2) records its index but neither widens nor raises a ceiling.
+
+Added with the multi-vehicle situations (`tests/test_collision_traffic.py`: jams on one or both
+sides, a jam dissolving, a fast unit on the tail of a queue, a platoon braking, a motorbike filtering,
+a roundabout, parked units on both sides, three units at a junction):
+
+| Rule | Why | Settings |
+|------|-----|----------|
+| **"Same lane" between two facing vehicles needs more evidence** than "different lanes". | With many vehicles around, a 1-in-100 reading happens every minute: a jam beside flowing oncoming traffic gave head-on alerts. | `lane_same_z` 1.5 |
+| **The noise of each phone is measured** on the steps between its consecutive fixes and replaces the announced accuracy in the lane error; a phone that pings every 3 s gets a longer window (up to 3×, 6 fixes). | Two or three fixes can agree by luck; a slow vehicle on the wrong side had too few fixes to be placed. | — |
+| **A stopped vehicle that was driving towards the mover a moment ago** (a queue on the other side) is an oncoming vehicle whose lane is unknown: same ceiling. Not surely in the path and the mover under `stopped_unsure_min_speed_mps`: MONITOR. | The tail of an oncoming queue; a motorbike filtering past a queue. | `stopped_unsure_min_speed_mps` 10 |
+| **Same direction, the one behind is not faster now** (by 1 m/s): MONITOR at most. A vehicle that accelerates is predicted to go on for `TRAJECTORY_ACCEL_HOLD_S` only. | A queue that starts moving: each vehicle looked about to run into the one ahead. | `TRAJECTORY_ACCEL_HOLD_S` 3 (env) |
+| **Following distance** uses the gap along the road (side by side is not following) and must be short even with the GPS error of the two fixes. | Two vehicles side by side on two lanes; a convoy 25 m apart read 13 m once. | — |
+
+The phone (app 1.1.3) sends one position a second while it moves (from 2 m/s; it was from 30 km/h),
+one every 3 s while stopped, and at once when it starts moving. The situations pass with both
+rhythms (`COLLISION_SIM_PHONE=old`).
+
+Measured after the changes (8 meetings per GPS error, 50 km/h each): false alerts 0 / 0 / 1 / 0 / 0
+for ±0 / 1 / 2 / 3 / 5 m (before: 0 / 7 / 8 / 8 / 8). The price: a true head-on in the same lane is
+announced in 8 / 8 / 5 / 0 / 0 of 8 runs — from about ±2–3 m the lanes cannot be told and the pair
+stays at `lane_unknown_level`. Forty units on 1.2 km (±2 m): 4 of 151 oncoming pairs alert (before:
+160 alerts), the 25 real catch-ups are all announced.
+
 ---
 
 ## 3. Layer 2 — Context Risk Index
@@ -328,6 +372,17 @@ New keys (all validated; the earlier keys are unchanged):
 | `heading_tolerance_deg` | 30 | 5–60 |
 | `same_road_name_margin_m` | 15 | 0–100 |
 | `divided_min_separation_m` | 5 | 1–100 |
+| `lane_window_s` | 6 | 1–30 |
+| `lane_split_m` | 1.75 | 0.5–5 |
+| `lane_confidence_z` | 1 | 0–3 |
+| `lane_same_z` | 1.5 | 0–4 |
+| `stopped_unsure_min_speed_mps` | 10 | 0–40 |
+| `lane_accuracy_floor` | 0.15 | 0–1 |
+| `lane_unknown_level` | `MONITOR` | `NONE` / `MONITOR` / `WARNING` |
+| `crawl_speed_mps` | 4.5 | 0–15 |
+| `stopped_hold_s` | 120 | 0–900 |
+| `crossing_clear_gap_s` | 4 | 0–30 |
+| `headway_min_s` / `headway_min_speed_mps` | 0.7 / 13.9 | 0–3 / 0–60 |
 | `candidate_cap` | 30 | 1–500 |
 | `pair_cache_ttl_s` | 5 | 0–60 |
 | `context.enabled` | true | |
@@ -356,13 +411,17 @@ by `app/core/db/upgrade.py`; the `collision_alert_feedback` table comes from `cr
 
 ## 8. Limits
 
-- **No lanes, no elevation.** Lane separation is inferred from GPS vs the road centreline. It
-  can only be resolved with good accuracy (≤ `lateral_max_accuracy_m`). Over- and underpasses
-  rely on the "unrelated roads" gate.
+- **No lanes, no elevation.** Lane separation is inferred from GPS vs the road centreline, over
+  several fixes (§2.2). From about ±2–3 m of GPS error the lanes cannot be told: an oncoming pair
+  then stays at `lane_unknown_level`, so a true head-on in such conditions is not announced.
+  Over- and underpasses rely on the "unrelated roads" gate: two roads crossing at different levels
+  whose paths meet on the map look like a junction.
+- **A vehicle that pulls out from rest** is seen moving at its next fix (the phone pings every
+  3 s under 30 km/h): the alert can come under a second before the other arrives.
+- **Hard braking ahead** is seen at the first fix that shows it (1 ping/s): a follower 25 m behind
+  at 72 km/h gets CRITICAL 1.8 s before the impact. The following-distance warning comes before.
 - **Divided roads** are recognised only when OSM maps the two carriageways as separate ways at
   least 5 m apart.
-- **Stopped-vehicle rule**: a stopped car in the *adjacent* lane is rated like one in your lane
-  (still by deceleration, so usually silent).
 - **Context is correlational.** Fleet exceptions come from a few fleets' trackers and say where
   *those* drivers brake hard. They do not give an exposure-normalised crash rate. Validate
   with the calibration command before increasing the weights.

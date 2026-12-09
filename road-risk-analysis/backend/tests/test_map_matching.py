@@ -4,6 +4,8 @@ All OSRM calls are faked — no network access, fully deterministic.
 """
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.core.config import settings
 from app.modules.m03_maps.osrm import geo
 from app.modules.m03_maps.osrm.client import OSRMUnavailableError
@@ -12,6 +14,19 @@ from app.modules.m03_maps.osrm.models import MapMatchQuality, RoadAwareVehicleSt
 from tests.fakes import FakeOSRMClient, match_response, nearest_response, route_window_response
 
 NOW = datetime.now(timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _clock_at_now():
+    """The fixes of this file are dated when it is loaded (NOW). The clock is held there: a suite that
+    takes more than OSRM_STALE_TELEMETRY_S to reach these tests used to find every fix stale."""
+    try:
+        from freezegun import freeze_time
+    except ImportError:                     # requirements-dev.txt not installed: as before
+        yield
+        return
+    with freeze_time(NOW, real_asyncio=True):
+        yield
 KAMBO = (4.0412, 9.8107)  # real coordinate used elsewhere in this project's demo/testing
 
 

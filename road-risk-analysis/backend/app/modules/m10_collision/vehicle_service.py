@@ -25,6 +25,7 @@ from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.modules.m03_maps.osrm import geo
 from app.modules.m10_collision.collision import thresholds
 from app.modules.m10_collision.models.vehicle import Vehicle, VehicleType
 from app.modules.m10_collision.trajectory.smoothing import smooth_motion
@@ -80,6 +81,10 @@ async def record_ping(
         ts = ts.replace(tzinfo=timezone.utc)
     r = get_redis()
 
+    reported_speed, reported_heading = speed_mps, heading
+    if speed_mps is None or heading is None:
+        speed_mps, heading = await _from_positions(r, vehicle_id, ts, latitude, longitude, accuracy_m, speed_mps, heading)
+
     smoothed_speed, smoothed_heading = await _smoothed(r, vehicle_id, ts, speed_mps, heading)
 
     def opt(v):
@@ -94,14 +99,21 @@ async def record_ping(
             "longitude": longitude,
             "speed_mps": opt(smoothed_speed),
             "heading": opt(smoothed_heading),
-            "raw_speed_mps": opt(speed_mps),
-            "raw_heading": opt(heading),
+            "raw_speed_mps": opt(reported_speed),
+            "raw_heading": opt(reported_heading),
             "accuracy_m": opt(accuracy_m),
             "acceleration_mps2": opt(acceleration_mps2),
             "ts": ts.isoformat(),
         },
     )
-    await r.expire(_hash_key(vehicle_id), settings.VEHICLE_LIVE_TTL_S)
+    # A vehicle that stops and then goes silent (app closed, phone asleep, broken down) is most likely
+    # still where it stopped: it stays in the live set for stopped_hold_s, announced as a stopped
+    # vehicle (WARNING at most — detector), instead of vanishing after VEHICLE_LIVE_TTL_S.
+    cfg = thresholds.current()
+    ttl = settings.VEHICLE_LIVE_TTL_S
+    if smoothed_speed is not None and smoothed_speed <= cfg.stationary_speed_mps:
+        ttl = max(ttl, int(cfg.stopped_hold_s))
+    await r.expire(_hash_key(vehicle_id), ttl)
 
     # Throttle Postgres writes — last_seen doesn't need per-ping fidelity.
     throttled = await r.set(_throttle_key(vehicle_id), "1", ex=settings.VEHICLE_LAST_SEEN_THROTTLE_S, nx=True)
@@ -110,6 +122,36 @@ async def record_ping(
         if vehicle is not None:
             vehicle.last_seen = ts.replace(tzinfo=None)
             await db.commit()
+
+
+DERIVE_MIN_DT_S, DERIVE_MAX_DT_S = 0.5, 10.0
+DERIVE_MAX_SPEED_MPS = 70.0
+
+
+async def _from_positions(r, vehicle_id: str, ts: datetime, latitude: float, longitude: float,
+                          accuracy_m: Optional[float], speed_mps: Optional[float], heading: Optional[float]) -> tuple:
+    """Speed and / or heading a phone did not send, from its previous fix: distance over time, and the
+    direction of the move. A vehicle without speed used to be taken for a stopped one — a head-on with
+    it was announced a second before the meeting. A move smaller than the GPS error is no move."""
+    try:
+        prev = _parse_hash(vehicle_id, await r.hgetall(_hash_key(vehicle_id)))
+        if not prev:
+            return speed_mps, heading
+        prev_ts = datetime.fromisoformat(prev["ts"])
+        dt = (ts - (prev_ts if prev_ts.tzinfo else prev_ts.replace(tzinfo=timezone.utc))).total_seconds()
+        if not DERIVE_MIN_DT_S <= dt <= DERIVE_MAX_DT_S:
+            return speed_mps, heading
+        moved = geo.haversine_m(prev["latitude"], prev["longitude"], latitude, longitude)
+        noise = max(3.0, (accuracy_m if accuracy_m is not None else thresholds.current().assumed_accuracy_m) / 2.0)
+        if speed_mps is None:
+            speed_mps = 0.0 if moved < noise else min(DERIVE_MAX_SPEED_MPS, moved / dt)
+        if heading is None and moved >= noise:
+            heading = geo.bearing_deg(prev["latitude"], prev["longitude"], latitude, longitude)
+        elif heading is None:
+            heading = prev.get("heading")
+        return speed_mps, heading
+    except Exception:
+        return speed_mps, heading
 
 
 async def _smoothed(r, vehicle_id: str, ts: datetime, speed_mps: Optional[float],

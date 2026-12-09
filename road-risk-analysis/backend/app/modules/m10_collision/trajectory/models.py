@@ -88,6 +88,16 @@ class Trajectory(BaseModel):
         "Direction of travel along the road, degrees clockwise from north."))
     lateral_offset_m: Optional[float] = Field(None, description=(  # signed raw-GPS offset from the centreline, + = right of travel
         "Signed GPS offset from the centreline, metres (+ = right of the direction of travel)."))
+    lateral_samples: int = Field(1, description=(
+        "Fixes the lane position (`lateral_offset_m`) is the mean of (`collision.lane_window_s`)."))
+    lateral_error_m: Optional[float] = Field(None, description=(
+        "Standard error of `lateral_offset_m`, metres (null: from the GPS accuracy of the single fix)."))
+    raw_latitude: Optional[float] = Field(None, description=(
+        "Where the device is (not snapped to the road), latitude — the mean of its last fixes while stopped."))
+    raw_longitude: Optional[float] = Field(None, description="Same, longitude.")
+    position_samples: int = Field(1, description="Fixes `raw_latitude` / `raw_longitude` are the mean of.")
+    recently_moving: bool = Field(False, description=(
+        "Stopped now, but driving within the last 30 s (a queue, a red light): its direction of travel is known."))
     gps_accuracy_m: Optional[float] = Field(None, description=(
         "GPS horizontal accuracy, metres (`collision.assumed_accuracy_m` when the ping carried none)."))
     gps_accuracy_assumed: bool = Field(False, description="The ping carried no accuracy; `gps_accuracy_m` is assumed.")

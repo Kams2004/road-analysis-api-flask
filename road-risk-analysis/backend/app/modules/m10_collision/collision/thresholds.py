@@ -70,6 +70,35 @@ Reliability of layer 1 (docs/COLLISION-PREVENTION.md):
   divided_min_separation_m   opposite headings on paths at least this far
                              apart = the two carriageways of a divided road →
                              passing, no alert
+  lane_window_s              the lane position of a vehicle (its offset from the centreline) is
+                             the mean of its fixes of the last lane_window_s — one GPS fix cannot
+                             tell a lane; a clear change of lane restarts it
+  lane_split_m               two vehicles on the same road are in the same lane when their lane
+                             positions differ by less than this, in different lanes above
+                             (half a lane width), with a margin in standard errors:
+                             lane_confidence_z to say "different lanes", lane_same_z — stricter —
+                             to say "same lane" between two vehicles facing each other (a wrong
+                             "same lane" is a false head-on alarm, and with many vehicles around
+                             a 1-in-100 reading happens every minute); in between, unknown
+  lane_accuracy_floor        share of the reported GPS accuracy that averaging cannot remove
+                             (an error common to consecutive fixes)
+  lane_unknown_level         highest level of an opposite-direction pair on the same road whose
+                             lanes are unknown — two vehicles simply meeting, most of the time
+                             (`MONITOR`, `WARNING`, or `NONE` for no limit: the former behaviour)
+                             Same direction: only a pair clearly in different lanes is cleared.
+  crawl_speed_mps            both vehicles at or below this speed (a queue creeping forward):
+                             MONITOR at most
+  stopped_unsure_min_speed_mps  a stopped vehicle that is not surely in the path is announced
+                             (WARNING) only to a vehicle arriving above this speed; below
+                             (a motorbike filtering past a queue, town traffic): MONITOR
+  stopped_hold_s             a vehicle that was stopped at its last fix and went silent stays
+                             where it stopped for this long (announced as a stopped vehicle,
+                             WARNING at most) instead of vanishing with its telemetry
+  crossing_clear_gap_s       two crossing vehicles that reach the crossing point at least this
+                             many seconds apart: MONITOR at most
+  headway_min_s              following in the same lane above headway_min_speed_mps with a time
+                             gap under this: WARNING (following distance), even when not closing;
+                             0 = off
   candidate_cap              at most this many nearest approaching vehicles
                              are assessed per ping
   pair_cache_ttl_s           a pair assessed from the same two telemetry
@@ -113,7 +142,10 @@ def _default_levels() -> dict[str, CollisionLevel]:
 
 
 def _default_multipliers() -> dict[str, float]:
-    return {s: 1.0 for s in SCENARIOS}
+    # Same direction: half the distance / time of the other encounters. A vehicle catching another
+    # closes at the difference of their speeds and its driver sees it; with the full thresholds every
+    # ordinary catch-up before an overtaking was an immediate warning 8 s ahead.
+    return {"head_on": 1.0, "crossing": 1.0, "same_direction": 0.5}
 
 
 def _fold_ttc(level: CollisionLevel) -> CollisionLevel:
@@ -149,6 +181,18 @@ class CollisionSettings(BaseModel):
     heading_tolerance_deg:     float = Field(30.0, ge=5, le=60)
     same_road_name_margin_m:   float = Field(15.0, ge=0, le=100)
     divided_min_separation_m:  float = Field(5.0, ge=1, le=100)
+    lane_window_s:             float = Field(6.0, ge=1, le=30)
+    lane_split_m:              float = Field(1.75, ge=0.5, le=5)
+    lane_confidence_z:         float = Field(1.0, ge=0, le=3)
+    lane_same_z:               float = Field(1.5, ge=0, le=4)
+    lane_accuracy_floor:       float = Field(0.15, ge=0, le=1)
+    lane_unknown_level:        str   = Field("MONITOR", pattern="^(NONE|MONITOR|WARNING)$")
+    crawl_speed_mps:           float = Field(4.5, ge=0, le=15)
+    stopped_unsure_min_speed_mps: float = Field(10.0, ge=0, le=40)
+    stopped_hold_s:            float = Field(120.0, ge=0, le=900)
+    crossing_clear_gap_s:      float = Field(4.0, ge=0, le=30)
+    headway_min_s:             float = Field(0.7, ge=0, le=3)
+    headway_min_speed_mps:     float = Field(13.9, ge=0, le=60)
     candidate_cap:             int   = Field(30, ge=1, le=500)
     pair_cache_ttl_s:          float = Field(5.0, ge=0, le=60)
     context:                   ContextSettings = Field(default_factory=ContextSettings)

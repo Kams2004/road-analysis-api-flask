@@ -144,7 +144,7 @@ def test_collision_defaults_come_from_env():
     assert cfg.levels["HIGH_WARNING"].max_ttc_s == max(settings.COLLISION_HIGH_TTC_S, settings.ALERT_WARNING_TTC_S)
     assert cfg.levels["WARNING"].max_ttc_s == settings.ALERT_SAFE_TTC_S
     assert cfg.levels["MONITOR"].max_distance_m == settings.COLLISION_LOW_DISTANCE_M
-    assert cfg.scenario_multipliers == {"head_on": 1.0, "crossing": 1.0, "same_direction": 1.0}
+    assert cfg.scenario_multipliers == {"head_on": 1.0, "crossing": 1.0, "same_direction": 0.5}
 
 
 def test_collision_settings_validation():

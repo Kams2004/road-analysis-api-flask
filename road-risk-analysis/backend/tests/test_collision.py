@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app.modules.m10_collision.collision import detector
+from app.modules.m10_collision.collision import detector, thresholds
 from app.modules.m10_collision.collision.models import ConflictRiskLevel, ConflictStatus
 from app.modules.m03_maps.osrm import geo
 from app.modules.m10_collision.trajectory.models import (
@@ -30,6 +30,11 @@ def pt(t, latlon, speed=10.0, seg="seg-1"):
 
 
 def make_trajectory(vehicle_id, points, status=TrajectoryStatus.VALID, confidence=0.9, road_segment_id="seg-1", **extra):
+    # A lane position known from several fixes (trajectory/lane.py), on the centreline unless the test
+    # says otherwise: these tests are about the geometry, not about what a single GPS fix can tell.
+    extra.setdefault("lateral_offset_m", 0.0)
+    extra.setdefault("lateral_error_m", 0.4)
+    extra.setdefault("lateral_samples", 5)
     return Trajectory(
         vehicle_id=vehicle_id,
         generated_at=NOW,
@@ -325,17 +330,41 @@ def test_opposite_direction_passing_with_lateral_offset_does_not_alert():
     assert conflict.risk_level == ConflictRiskLevel.NONE
 
 
-def test_passing_offset_untrusted_with_poor_gps_accuracy():
+def test_oncoming_with_unknown_lanes_is_held_at_the_configured_level():
+    # A's GPS is too poor to place it in a lane (no usable fix: lateral_samples 0). Two units meeting on
+    # a two-way road are, almost always, simply passing: the pair is shown (MONITOR), not announced.
     b_start = geo.destination(*KAMBO, 90.0, 60.0)
-    a = make_trajectory("A", _line(KAMBO, 90.0, 10, "s"), road_segment_id="s",
-                        lateral_offset_m=1.8, gps_accuracy_m=30.0)
-    b = make_trajectory("B", _line(b_start, 270.0, 10, "s"), road_segment_id="s",
+    a = make_trajectory("A", _line(KAMBO, 90.0, 10, "s"), road_segment_id="s", road_name="Rue A", match_quality="GOOD",
+                        lateral_offset_m=1.8, gps_accuracy_m=30.0, lateral_samples=0, lateral_error_m=None)
+    b = make_trajectory("B", _line(b_start, 270.0, 10, "s"), road_segment_id="s", road_name="Rue A", match_quality="GOOD",
                         lateral_offset_m=1.8, gps_accuracy_m=4.0)
 
     conflict = detector.assess_conflict("A", a, "B", b)
+    assert conflict.risk_level == ConflictRiskLevel.LOW and conflict.level_rule == "ceiling"
+    assert "lanes not told apart" in conflict.reason
 
-    assert conflict.lateral_separation_m is None
-    assert conflict.risk_level == ConflictRiskLevel.CRITICAL
+    # the former behaviour (every such pair rated as a head-on) is one setting away
+    thresholds.set_current(thresholds.CollisionSettings(lane_unknown_level="NONE"))
+    try:
+        assert detector.assess_conflict("A", a, "B", b).risk_level == ConflictRiskLevel.CRITICAL
+    finally:
+        thresholds.set_current(None)
+
+
+def test_lanes_are_only_called_with_enough_evidence():
+    # separation 3.6 m: different lanes when the lane positions are known to ±0.4 m, unknown at ±2 m
+    def pair(err):
+        b_start = geo.destination(*KAMBO, 90.0, 60.0)
+        kw = dict(road_segment_id="s", road_name="Rue A", match_quality="GOOD", lateral_offset_m=1.8, lateral_error_m=err)
+        return (make_trajectory("A", _line(KAMBO, 90.0, 10, "s"), **kw),
+                make_trajectory("B", _line(b_start, 270.0, 10, "s"), **kw))
+    assert detector.lane_relation(*pair(0.4), 180.0) == ("separate", pytest.approx(3.6))
+    assert detector.lane_relation(*pair(2.0), 180.0)[0] == "unknown"
+    a, b = pair(0.4)
+    same = b.model_copy(update={"lateral_offset_m": -1.8})
+    assert detector.lane_relation(a, same, 180.0) == ("same", pytest.approx(0.0))
+    # same direction: one clearly in the next lane is passing, not catching up
+    assert detector.lane_relation(a, same, 0.0) == ("separate", pytest.approx(3.6))
 
 
 def test_head_on_same_lane_is_critical():
@@ -382,7 +411,10 @@ def test_following_and_closing_alerts():
     assert conflict.encounter == "same_direction"
     assert conflict.separating is False
     assert conflict.closing_speed_mps == pytest.approx(6.0, abs=0.3)
-    assert conflict.risk_level == ConflictRiskLevel.CRITICAL
+    # same direction: half the thresholds of the other encounters (3.3 s is HIGH; CRITICAL from 2 s)
+    assert conflict.risk_level == ConflictRiskLevel.HIGH
+    closer = make_trajectory("B", _line(geo.destination(*KAMBO, 90.0, 10.0), 90.0, 8, "s"), road_name="Rue A", match_quality="GOOD")
+    assert detector.assess_conflict("A", a, "B", closer).risk_level == ConflictRiskLevel.CRITICAL
 
 
 def test_following_not_closing_does_not_alert():

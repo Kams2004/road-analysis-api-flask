@@ -10,9 +10,10 @@ change every ping, so — unlike Step 2's Postgres summary — nothing here is
 persisted to Postgres at all; there is no lasting value in storing a
 15-second-old prediction once a fresher one exists).
 """
+import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +22,8 @@ from app.core.config import settings
 from app.modules.m10_collision import road_state_service, staleness_guard, vehicle_service
 from app.modules.m03_maps.osrm.models import RoadAwareVehicleState
 from app.core.storage.redis_client import get_redis
-from app.modules.m10_collision.trajectory.models import Trajectory
+from app.modules.m10_collision.trajectory import lane
+from app.modules.m10_collision.trajectory.models import AccelerationSource, Trajectory, TrajectoryStatus
 from app.modules.m10_collision.trajectory.predictor import predict_trajectory
 from app.modules.m10_collision.collision import thresholds
 
@@ -34,6 +36,55 @@ def _cache_key(vehicle_id: str) -> str:
 
 def _prev_speed_key(vehicle_id: str) -> str:
     return f"trajectory:prev_speed:{vehicle_id}"
+
+
+def _lane_key(vehicle_id: str) -> str:
+    return f"trajectory:lane:{vehicle_id}"
+
+
+LANE_SAMPLES = 12
+REBASE_MIN_AGE_S = 0.2
+
+
+async def _with_lane(trajectory: Trajectory) -> Trajectory:
+    """The trajectory with its lane position taken over the last fixes (trajectory/lane.py) and, for a
+    stopped vehicle, its position averaged over them. Any trouble keeps the single-fix values."""
+    if trajectory.raw_latitude is None or trajectory.raw_longitude is None:
+        return trajectory
+    cfg = thresholds.current()
+    try:
+        r = get_redis()
+        key = _lane_key(trajectory.vehicle_id)
+        ts = trajectory.telemetry_timestamp
+        now = lane.LaneSample(ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc), trajectory.lateral_offset_m,
+                              trajectory.travel_bearing_deg, trajectory.road_segment_id,
+                              trajectory.gps_accuracy_m if trajectory.gps_accuracy_m is not None else cfg.assumed_accuracy_m,
+                              trajectory.raw_latitude, trajectory.raw_longitude, trajectory.initial_speed_mps)
+        older, seen = [], []
+        for raw in await r.lrange(key, 0, LANE_SAMPLES - 1):
+            try:
+                s = lane.LaneSample.load(json.loads(raw))
+            except (ValueError, KeyError, TypeError):
+                continue
+            seen.append(s)
+            if s.ts < now.ts:                           # a late (out-of-order) fix does not rewrite the past
+                older.append(s)
+        if now.ts not in {s.ts for s in seen}:           # the same fix predicted again is not a new sample
+            await r.lpush(key, json.dumps(now.dump()))
+            await r.ltrim(key, 0, LANE_SAMPLES - 1)
+        await r.expire(key, int(cfg.lane_window_s) + 30)
+        samples = [now] + sorted(older, key=lambda s: s.ts, reverse=True)
+        est = lane.estimate(samples, cfg.lane_window_s, cfg.lateral_max_accuracy_m, cfg.lane_accuracy_floor)
+        update = {"lateral_offset_m": est.offset_m, "lateral_samples": est.samples, "lateral_error_m": est.error_m}
+        still = lane.stopped_position(samples, max(cfg.lane_window_s, 15.0), cfg.stationary_speed_mps)
+        if still is not None:
+            update.update(raw_latitude=still[0], raw_longitude=still[1], position_samples=still[2])
+            update["recently_moving"] = any(s.speed_mps > cfg.stationary_speed_mps and (now.ts - s.ts).total_seconds() <= 30.0
+                                            for s in samples)
+        return trajectory.model_copy(update=update)
+    except Exception:
+        logger.warning("[TRAJECTORY] lane position not averaged for %s", trajectory.vehicle_id, exc_info=True)
+        return trajectory
 
 
 def _staleness_key(vehicle_id: str) -> str:
@@ -102,6 +153,7 @@ async def compute_and_store(vehicle_id: str, road_state: RoadAwareVehicleState) 
 
     prev_sample = await _load_prev_speed_sample(vehicle_id)
     trajectory = predict_trajectory(road_state, vehicle_type=vehicle_type, prev_speed_sample=prev_sample)
+    trajectory = await _with_lane(trajectory)
 
     await _store_cached(trajectory)
     await _store_speed_sample(vehicle_id, road_state.telemetry.speed_mps, trajectory.telemetry_timestamp)
@@ -134,3 +186,35 @@ async def get_trajectory(vehicle_id: str, db: AsyncSession, force: bool = False)
 
     road_state = await road_state_service.get_road_state(vehicle_id, db, force=force)
     return await compute_and_store(vehicle_id, road_state)
+
+
+async def at_now(vehicle_id: str, db: AsyncSession, now: Optional[datetime] = None) -> Trajectory:
+    """A vehicle's trajectory as seen NOW. The cached one was predicted when its last fix arrived: its
+    "1 s ahead" is one second after that fix, not after now — compared as it is with a trajectory
+    predicted this instant, the vehicle sits where it was up to a ping interval ago (1 s, 3 s at low
+    speed), which made a vehicle ahead look closer and an oncoming one farther than they are. The
+    prediction is redone from the same fix and the same acceleration with the time elapsed since
+    (pure calculation, no map matching); what the fixes gave — lane position, stopped position — is
+    kept. Falls back to the cached trajectory when the road state is gone."""
+    cached = await get_trajectory(vehicle_id, db)
+    now = now or datetime.now(timezone.utc)
+    generated = cached.generated_at if cached.generated_at.tzinfo else cached.generated_at.replace(tzinfo=timezone.utc)
+    if (now - generated).total_seconds() < REBASE_MIN_AGE_S or cached.status == TrajectoryStatus.UNAVAILABLE:
+        return cached
+    state = await road_state_service.load_cached(vehicle_id)
+    aware = lambda t: t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    if state is None or aware(state.telemetry.timestamp) != aware(cached.telemetry_timestamp):
+        return cached
+    telemetry = state.telemetry
+    if cached.acceleration_source != AccelerationSource.ASSUMED_ZERO and telemetry.acceleration_mps2 is None:
+        telemetry = telemetry.model_copy(update={"acceleration_mps2": cached.acceleration_mps2})
+    live = await vehicle_service.get_live(vehicle_id)
+    fresh = predict_trajectory(state.model_copy(update={"telemetry": telemetry}),
+                               vehicle_type=live.get("vehicle_type") if live else None, now=now)
+    return fresh.model_copy(update={
+        "lateral_offset_m": cached.lateral_offset_m, "lateral_samples": cached.lateral_samples,
+        "lateral_error_m": cached.lateral_error_m, "raw_latitude": cached.raw_latitude,
+        "raw_longitude": cached.raw_longitude, "position_samples": cached.position_samples,
+        "recently_moving": cached.recently_moving,
+        "acceleration_source": cached.acceleration_source,
+    })

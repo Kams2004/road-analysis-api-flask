@@ -84,6 +84,8 @@ _SEVERITY_RANK = {
     ConflictRiskLevel.CRITICAL: 4,
 }
 _TRUSTED_MATCH = (None, "GOOD", "DEGRADED")   # None = trajectory predates the field
+HEADWAY_MIN_GAP_M = 5.0                         # closer than this along the road: alongside, not behind
+CATCHING_MIN_MPS = 1.0                          # the one behind must be this much faster now to be "catching up"
 _FUTURE_EPS_S = 0.05
 
 
@@ -216,21 +218,99 @@ def path_distance_m(path_a: List[LatLon], path_b: List[LatLon]) -> Optional[floa
     return best
 
 
-def _lateral_separation(ta: Trajectory, tb: Trajectory, relative_heading: Optional[float]) -> Optional[float]:
-    """Lane separation from each vehicle's signed raw-GPS offset to the road
-    centreline (+ = right of its own travel direction). Opposite directions:
-    keeping right on both sides puts them |offA + offB| apart; same direction:
-    |offA − offB|. None when offsets are missing or GPS accuracy is too poor
-    to resolve lanes (an unreported accuracy counts as assumed_accuracy_m)."""
+def _lane_error(t: Trajectory) -> Optional[float]:
+    """Standard error of a vehicle's lane position (its offset from the centreline), metres; None when
+    its lane is unknown — no offset, or no fix precise enough (lateral_max_accuracy_m)."""
     cfg = thresholds.current()
-    if ta.lateral_offset_m is None or tb.lateral_offset_m is None or relative_heading is None:
+    if t.lateral_offset_m is None or t.lateral_samples < 1:
         return None
-    for acc in (ta.gps_accuracy_m, tb.gps_accuracy_m):
-        if (acc if acc is not None else cfg.assumed_accuracy_m) > cfg.lateral_max_accuracy_m:
-            return None
+    if t.lateral_error_m is not None:
+        return t.lateral_error_m
+    acc = t.gps_accuracy_m if t.gps_accuracy_m is not None else cfg.assumed_accuracy_m
+    if acc > cfg.lateral_max_accuracy_m:
+        return None
+    return max(acc / 2.0, cfg.lane_accuracy_floor * acc)        # a single fix
+
+
+def lane_relation(ta: Trajectory, tb: Trajectory, relative_heading: Optional[float]) -> Tuple[str, Optional[float]]:
+    """(`same` | `separate` | `unknown`, lane separation in metres) for two vehicles on the same road.
+    The separation comes from each one's lane position (signed offset to the centreline, + = right of
+    its own direction, the mean of its last fixes): opposite directions, each keeping right, are
+    |offA + offB| apart; same direction |offA − offB|. `same` / `separate` are only said when the
+    separation is on that side of lane_split_m by lane_confidence_z standard errors."""
+    cfg = thresholds.current()
+    ea, eb = _lane_error(ta), _lane_error(tb)
+    if relative_heading is None or ta.lateral_offset_m is None or tb.lateral_offset_m is None:
+        return "unknown", None
     if relative_heading >= 90:
-        return abs(ta.lateral_offset_m + tb.lateral_offset_m)
-    return abs(ta.lateral_offset_m - tb.lateral_offset_m)
+        sep = abs(ta.lateral_offset_m + tb.lateral_offset_m)
+    else:
+        sep = abs(ta.lateral_offset_m - tb.lateral_offset_m)
+    if ea is None or eb is None:
+        return "unknown", sep
+    err = math.hypot(ea, eb)
+    if sep - cfg.lane_confidence_z * err >= cfg.lane_split_m:
+        return "separate", sep
+    # facing each other, "same lane" is a head-on: it takes more evidence than "not surely apart"
+    same_z = cfg.lane_same_z if relative_heading >= 90 else cfg.lane_confidence_z
+    if sep + same_z * err <= cfg.lane_split_m:
+        return "same", sep
+    return "unknown", sep
+
+
+def cross_track_m(point: LatLon, path: List[LatLon]) -> Optional[float]:
+    """Signed distance from `point` to the polyline `path`, metres: + = right of the direction of the
+    path, − = left. None for a path without direction."""
+    if len(path) < 2:
+        return None
+    ref = point[0]
+    px, py = geo.local_xy_m(*point, ref)
+    best: Optional[Tuple[float, float]] = None
+    for a, b in zip(path, path[1:]):
+        ax, ay = geo.local_xy_m(*a, ref)
+        bx, by = geo.local_xy_m(*b, ref)
+        dx, dy = bx - ax, by - ay
+        l2 = dx * dx + dy * dy
+        if l2 < 1e-6:
+            continue
+        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+        d = math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+        if best is None or d < best[0]:
+            side = dx * (py - ay) - dy * (px - ax)          # > 0: the point is left of a → b
+            best = (d, -d if side > 0 else d)
+    return None if best is None else best[1]
+
+
+def crossing_gap_s(points_a: dict, points_b: dict, step_s: float = 0.5) -> Optional[Tuple[float, float]]:
+    """For two predicted tracks {t: (lat, lon)}: (seconds between the two vehicles at the place where
+    their tracks come closest, that closest distance in metres). None with too few points."""
+    def dense(pts):
+        ts = sorted(pts)
+        if len(ts) < 2:
+            return []
+        out, k, t = [], 0, ts[0]
+        while t <= ts[-1] + 1e-9:
+            while k < len(ts) - 2 and t > ts[k + 1]:
+                k += 1
+            t1, t2 = ts[k], ts[k + 1]
+            f = (t - t1) / (t2 - t1) if t2 > t1 else 0.0
+            (la1, lo1), (la2, lo2) = pts[t1], pts[t2]
+            out.append((t, la1 + (la2 - la1) * f, lo1 + (lo2 - lo1) * f))
+            t += step_s
+        return out
+    da, db = dense(points_a), dense(points_b)
+    if not da or not db:
+        return None
+    ref = da[0][1]
+    xa = [(t, *geo.local_xy_m(la, lo, ref)) for t, la, lo in da]
+    xb = [(t, *geo.local_xy_m(la, lo, ref)) for t, la, lo in db]
+    best = None
+    for ta_, ax, ay in xa:
+        for tb_, bx, by in xb:
+            d2 = (ax - bx) ** 2 + (ay - by) ** 2
+            if best is None or d2 < best[0]:
+                best = (d2, abs(ta_ - tb_))
+    return best[1], best[0] ** 0.5
 
 
 def _norm_name(name: Optional[str]) -> Optional[str]:
@@ -304,8 +384,14 @@ def apply_context(conflict: VehicleConflict, result: "ctx.ContextResult") -> Veh
     cfg = thresholds.current().context
     physical = conflict.physical_risk_level or conflict.risk_level
     p_rank = _SEVERITY_RANK[physical]
-    if conflict.required_decel_mps2 is not None:
-        widened = p_rank            # rated by deceleration, not by distance / TTC thresholds
+    if conflict.level_rule == "ceiling":
+        # held down on purpose (ordinary driving, almost always): the context records, it does not raise
+        return conflict.model_copy(update={
+            "physical_risk_level": physical, "context_index": result.index, "context_level_boost": 0,
+            "context_reasons": result.reasons, "context_factors": result.factors,
+        })
+    if conflict.required_decel_mps2 is not None or conflict.level_rule == "following":
+        widened = p_rank            # rated by deceleration / following distance, not by distance / TTC thresholds
     else:
         widened = _SEVERITY_RANK[_classify(conflict.distance_at_closest_approach_m,
                                            conflict.time_to_closest_approach_s,
@@ -451,12 +537,21 @@ def assess_conflict(
     )
     connected = relation in ("same_road", "connected")
 
-    # ── gate 3: opposite-direction passing in separate lanes / carriageways ─
-    lateral = _lateral_separation(trajectory_a, trajectory_b, relative_heading)
-    passing = (
-        encounter == "head_on" and connected
-        and lateral is not None and lateral >= cfg.lateral_margin_m
-    )
+    # ── gate 3: lanes ──────────────────────────────────────────────────────
+    # Opposite directions on the same road: in different lanes they are simply meeting; in the same
+    # lane it is a head-on; when the fixes cannot tell (ordinary GPS), the pair is one of the two —
+    # almost always the first — and is held at lane_unknown_level. Same direction: clearly in the
+    # next lane is passing, anything else is rated (a vehicle catching another is worth saying).
+    lane_state, lateral = lane_relation(trajectory_a, trajectory_b, relative_heading)
+    # "Along the same line": connected paths driven in opposite / the same direction within
+    # heading_tolerance_deg. Not `same_road`: on the real map most roads have no name and the matcher
+    # names a different segment at every fix, so two vehicles of one road are usually only `connected`.
+    tol = cfg.heading_tolerance_deg
+    facing = connected and relative_heading is not None and relative_heading >= 180.0 - tol
+    same_way = connected and relative_heading is not None and relative_heading <= tol
+    passing = encounter == "head_on" and connected and lane_state == "separate"
+    lanes_unknown = facing and lane_state == "unknown"
+    next_lane = same_way and lane_state == "separate"
 
     # ── gate 4: stopped vehicles ───────────────────────────────────────────
     speed_a, speed_b = trajectory_a.initial_speed_mps, trajectory_b.initial_speed_mps
@@ -464,29 +559,79 @@ def assess_conflict(
     stopped_b = speed_b <= cfg.stationary_speed_mps
     required_decel = None
     beside_path = False
+    beside_unsure = False
+    silent_stopped = False
+    offset: Optional[float] = None
     if stopped_a != stopped_b:
-        # A stopped vehicle's heading is GPS noise (a parked phone reports any direction), so the
-        # encounter type (head-on / crossing) means nothing here: what matters is whether it stands
-        # IN the moving vehicle's path — within a lane of it, widened by the GPS uncertainty — and
-        # how hard the mover must brake to stop short of it. Beside the path (parked on the
-        # shoulder, other lane): nothing to warn about.
-        acc = [a if a is not None else cfg.assumed_accuracy_m
-               for a in (trajectory_a.gps_accuracy_m, trajectory_b.gps_accuracy_m)]
-        in_path_m = cfg.lateral_margin_m + min(acc) / 2
-        # Map matching snaps a car parked on the shoulder onto the centreline, so the raw-GPS lane
-        # separation decides when it is precise enough; otherwise the matched path gap.
-        offset = lateral if lateral is not None else gap
-        if offset is None or offset <= in_path_m:
+        # A stopped vehicle's heading is GPS noise (a parked phone reports any direction), and it may
+        # stand on another road (a side road's stop line): its lane position on its own road says
+        # nothing about the mover's. What matters is where it stands across the MOVER's path — to
+        # the right or left of the line the mover drives — against the mover's own lane position.
+        mover, still = (trajectory_b, trajectory_a) if stopped_a else (trajectory_a, trajectory_b)
+        silent_stopped = still.status == TrajectoryStatus.STALE
+        acc_still = still.gps_accuracy_m if still.gps_accuracy_m is not None else cfg.assumed_accuracy_m
+        acc_mover = mover.gps_accuracy_m if mover.gps_accuracy_m is not None else cfg.assumed_accuracy_m
+        cross = (cross_track_m((still.raw_latitude, still.raw_longitude), _path(mover))
+                 if still.raw_latitude is not None and still.raw_longitude is not None else None)
+        if cross is not None:
+            mover_err = _lane_error(mover)
+            mover_off = mover.lateral_offset_m if mover_err is not None else 0.0
+            offset = abs(cross - mover_off)
+            err = math.hypot(max(acc_still / 2.0 / math.sqrt(max(1, still.position_samples)), cfg.lane_accuracy_floor * acc_still),
+                             mover_err if mover_err is not None else acc_mover / 2.0)
+            margin = cfg.lane_confidence_z * err
+            if offset - margin >= cfg.lane_split_m:
+                beside_path = True
+            else:
+                beside_unsure = offset + margin > cfg.lane_split_m
+        else:
+            # no position to place across the path (older cached trajectory): the matched path gap
+            offset = gap
+            beside_path = offset is not None and offset > cfg.lateral_margin_m + min(acc_still, acc_mover) / 2
+        if not beside_path:
             required_decel = required_deceleration(speed_b if stopped_a else speed_a, d0, cfg.queue_safety_gap_m,
                                                    cfg.queue_reaction_time_s)
-        else:
-            beside_path = True
         encounter = "stationary"
+
+    # ── same way: who is behind, and is it catching up now ─────────────────
+    catching_now: Optional[float] = None
+    if same_way and not stopped_a and not stopped_b and trajectory_a.travel_bearing_deg is not None:
+        b_ahead = geo.heading_diff_deg(geo.bearing_deg(*points_a[t0], *points_b[t0]), trajectory_a.travel_bearing_deg) < 90
+        catching_now = (speed_a - speed_b) if b_ahead else (speed_b - speed_a)
+
+    # ── following distance: same lane, same way, at speed, too close ───────
+    headway_s: Optional[float] = None
+    if (cfg.headway_min_s > 0 and same_way and lane_state != "separate"
+            and not stopped_a and not stopped_b and trajectory_a.travel_bearing_deg is not None):
+        off_axis = geo.heading_diff_deg(geo.bearing_deg(*points_a[t0], *points_b[t0]), trajectory_a.travel_bearing_deg)
+        ahead_b = off_axis < 90
+        # the gap along the road, not the straight distance: two vehicles side by side in two lanes are
+        # 3.5 m apart and nobody follows anybody (a vehicle's length apart at least)
+        along = d0 * abs(math.cos(math.radians(off_axis)))
+        follower, leader = (speed_a, speed_b) if ahead_b else (speed_b, speed_a)
+        # surely too close: the gap of one pair of fixes is uncertain by the two GPS errors (a convoy
+        # 25 m apart read 13 m once in 30 s with ±3 m) — the warning is for a gap short even so
+        acc_a = trajectory_a.gps_accuracy_m if trajectory_a.gps_accuracy_m is not None else cfg.assumed_accuracy_m
+        acc_b = trajectory_b.gps_accuracy_m if trajectory_b.gps_accuracy_m is not None else cfg.assumed_accuracy_m
+        gap_err = math.hypot(acc_a, acc_b) / 2.0
+        if (along >= HEADWAY_MIN_GAP_M and follower >= cfg.headway_min_speed_mps and leader - follower <= 1.0
+                and (along + gap_err) / follower < cfg.headway_min_s):
+            headway_s = along / follower
+
+    # ── crossing: who is at the crossing point when ────────────────────────
+    cross_gap: Optional[float] = None
+    if encounter == "crossing" and cfg.crossing_clear_gap_s > 0:
+        found = crossing_gap_s({t: points_a[t] for t in shared_ts}, {t: points_b[t] for t in shared_ts})
+        if found is not None and found[1] <= max(cfg.road_link_margin_m, 10.0):
+            cross_gap = found[0]
 
     reason = None
     clear_now = False
+    level_rule: Optional[str] = None
     if stopped_a and stopped_b:
         risk, reason, clear_now = ConflictRiskLevel.NONE, "both vehicles are stopped", True
+    elif headway_s is not None and separating:
+        risk, reason, level_rule = ConflictRiskLevel.MODERATE, f"following distance {headway_s:.1f} s", "following"
     elif separating:
         risk, reason, clear_now = ConflictRiskLevel.NONE, "separation not decreasing — vehicles are not closing", True
     elif beyond_horizon:
@@ -505,6 +650,10 @@ def assess_conflict(
         risk, reason, clear_now = (
             ConflictRiskLevel.NONE, f"opposite-direction passing, lateral separation {lateral:.1f} m", True,
         )
+    elif next_lane:
+        risk, reason, clear_now = (
+            ConflictRiskLevel.NONE, f"same direction in the next lane, lateral separation {lateral:.1f} m", True,
+        )
     elif beside_path:
         risk, reason, clear_now = (
             ConflictRiskLevel.NONE, f"stopped vehicle beside the path ({offset:.0f} m from it)", True,
@@ -519,8 +668,51 @@ def assess_conflict(
             reason = f"stopped vehicle ahead, ordinary braking suffices ({decel_txt} m/s²)"
         else:
             reason = f"stopped vehicle ahead, {decel_txt} m/s² needed to stop"
+        # Not surely in the path (it may stand on the edge), or not heard from since it stopped:
+        # said, as a warning — never as an emergency.
+        if risk != ConflictRiskLevel.NONE and (beside_unsure or silent_stopped):
+            level_rule = "ceiling"
+            top = ConflictRiskLevel.MODERATE
+            if beside_unsure and not silent_stopped:
+                mover_speed = speed_b if stopped_a else speed_a
+                still = trajectory_a if stopped_a else trajectory_b
+                if facing and still.recently_moving and cfg.lane_unknown_level != "NONE":
+                    # it was driving towards the mover a moment ago (a queue on the other side of the
+                    # road): an oncoming vehicle whose lane is unknown, standing — same ceiling
+                    top = ConflictRiskLevel.LOW if cfg.lane_unknown_level == "MONITOR" else ConflictRiskLevel.MODERATE
+                elif mover_speed <= cfg.stopped_unsure_min_speed_mps:
+                    top = ConflictRiskLevel.LOW          # town pace, a motorbike filtering past a queue
+            if _SEVERITY_RANK[risk] > _SEVERITY_RANK[top]:
+                risk = top
+            if silent_stopped:
+                age = (trajectory_a if stopped_a else trajectory_b).telemetry_age_s
+                reason = f"vehicle stopped here {age:.0f} s ago, not heard from since"
+            else:
+                reason = f"stopped vehicle near the path ({offset:.1f} m from it)"
     else:
         risk = _classify(best_distance, best_ttc, relative_heading)
+        if headway_s is not None and _SEVERITY_RANK[risk] < _SEVERITY_RANK[ConflictRiskLevel.MODERATE]:
+            risk, reason, level_rule = ConflictRiskLevel.MODERATE, f"following distance {headway_s:.1f} s", "following"
+
+    # ── ceilings: situations that are, almost always, ordinary driving ─────
+    def ceiling(level: ConflictRiskLevel, why: str):
+        nonlocal risk, reason, level_rule
+        if risk != ConflictRiskLevel.NONE:
+            level_rule = "ceiling"              # even when already under it: the context must not lift it
+        if _SEVERITY_RANK[risk] > _SEVERITY_RANK[level]:
+            risk, reason = level, why
+
+    if lanes_unknown and cfg.lane_unknown_level != "NONE" and required_decel is None:
+        ceiling(ConflictRiskLevel.LOW if cfg.lane_unknown_level == "MONITOR" else ConflictRiskLevel.MODERATE,
+                "oncoming on the same road, lanes not told apart by the GPS")
+    if cross_gap is not None and cross_gap >= cfg.crossing_clear_gap_s:
+        ceiling(ConflictRiskLevel.LOW, f"crossing {cross_gap:.0f} s apart")
+    if max(speed_a, speed_b) <= cfg.crawl_speed_mps:
+        ceiling(ConflictRiskLevel.LOW, "both at walking pace (queue)")
+    if catching_now is not None and catching_now < CATCHING_MIN_MPS and level_rule != "following":
+        # the one behind is not the faster of the two: they only meet if it keeps accelerating and the
+        # one ahead does not (a queue that starts moving, each vehicle a moment after the one ahead)
+        ceiling(ConflictRiskLevel.LOW, "same direction, the one behind is not faster")
 
     common = dict(
         vehicle_a_id=vehicle_a_id,
@@ -542,6 +734,7 @@ def assess_conflict(
         road_type_a=trajectory_a.road_type,
         road_type_b=trajectory_b.road_type,
         physical_risk_level=risk,
+        level_rule=level_rule,
         required_decel_mps2=(None if required_decel is None else
                              (round(required_decel, 2) if not math.isinf(required_decel) else 99.0)),
         telemetry_timestamp=max(trajectory_a.telemetry_timestamp, trajectory_b.telemetry_timestamp),

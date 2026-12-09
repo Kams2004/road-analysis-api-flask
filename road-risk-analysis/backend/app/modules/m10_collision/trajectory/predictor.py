@@ -176,6 +176,10 @@ def _kinematics(v0: float, a: float, elapsed: float, v_max: float) -> Tuple[floa
         return max(0.0, distance), max(0.0, v0 + a * elapsed)
 
     if a > 0:
+        # accelerating for TRAJECTORY_ACCEL_HOLD_S at most, then at the speed reached
+        hold = settings.TRAJECTORY_ACCEL_HOLD_S
+        if hold is not None and v0 + a * hold < v_max:
+            v_max = v0 + a * hold
         t_cap = (v_max - v0) / a
         if t_cap >= 0 and elapsed >= t_cap:
             distance_to_cap = v0 * t_cap + 0.5 * a * t_cap * t_cap
@@ -211,6 +215,8 @@ def _resolve_acceleration(
 
 
 # ── Confidence ───────────────────────────────────────────────────────────────
+
+STOPPED_SILENT_CONFIDENCE = 0.3     # above collision.min_confidence_to_report: still announced
 
 _QUALITY_FACTOR = {
     MapMatchQuality.GOOD: 1.0,
@@ -374,6 +380,13 @@ def predict_trajectory(
         accel_source, truncated, direction_assumed,
     )
 
+    # A vehicle that was stopped at its last fix and then went silent (app closed, phone asleep,
+    # broken down) is most likely still there: for stopped_hold_s it stays a known obstacle instead
+    # of fading with the age of its telemetry. The detector caps what it can raise (WARNING).
+    cfg_now = thresholds.current()
+    if is_stale and v0 <= cfg_now.stationary_speed_mps and age_s <= cfg_now.stopped_hold_s:
+        confidence = max(confidence, STOPPED_SILENT_CONFIDENCE)
+
     if is_stale:
         status = TrajectoryStatus.STALE
     elif (
@@ -412,6 +425,8 @@ def predict_trajectory(
         matched_longitude=road_context.matched_longitude,
         travel_bearing_deg=travel_bearing,
         lateral_offset_m=lateral,
+        raw_latitude=telemetry.latitude,
+        raw_longitude=telemetry.longitude,
         gps_accuracy_m=accuracy_m,
         gps_accuracy_assumed=accuracy_assumed,
         status=status,
