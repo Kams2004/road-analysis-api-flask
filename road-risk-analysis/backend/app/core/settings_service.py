@@ -204,6 +204,13 @@ class AiValidationSettings(BaseModel):
     ignore_cabin_boxes:           bool  = True
     cabin_mask_frames:            int   = Field(40, ge=12, le=200)
     cabin_mask_min_overlap:       float = Field(0.5, ge=0.1, le=1)
+    # Inside view (app.modules.m05_ai_detection.camera_view): a video of the camera looking at the
+    # driver or at the cabin, sent by mistake instead of the road camera's, is not analysed — the job
+    # fails with that reason and stores nothing. Recognised when a person sits close to the camera, at
+    # the same place, in at least `inside_view_min_share` of frames spread over the video (the same
+    # frames as the cabin mask). Needs the vehicles model (its `person` class); skipped without it.
+    skip_inside_view:             bool  = True
+    inside_view_min_share:        float = Field(0.35, ge=0.1, le=1)
     # Pothole / speed-bump boxes standing on another vehicle seen in the same frame (lorry ahead,
     # overtaking, traffic) are ignored — needs the vehicles model on that frame.
     ignore_boxes_on_vehicles:     bool  = True

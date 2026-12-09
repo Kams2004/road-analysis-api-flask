@@ -118,6 +118,7 @@ Job lifecycle (Module 7, app.modules.m07_ingestion.job_service):
     the job; the source media is deleted only once the job is `done`.
 """
 import asyncio
+import dataclasses
 import cv2
 import random
 import time
@@ -140,7 +141,7 @@ from app.core.config import settings
 from app.modules.m07_ingestion.models.job import Job, JobStatus
 from app.modules.m06_hazards.models.detection import Detection, ReviewStatus
 from app.modules.m07_ingestion.models.job_track_point import JobTrackPoint
-from app.modules.m05_ai_detection import ai_validation, cabin_mask, model_registry, static_check
+from app.modules.m05_ai_detection import ai_validation, cabin_mask, camera_view, gps_path, model_registry, static_check
 from app.modules.m06_hazards import detection_workflow as wf, hazard_service, object_position, observations, training_data
 from app.modules.m07_ingestion import job_service
 from app.modules.m06_hazards.clustering.zones import haversine_m
@@ -676,6 +677,28 @@ def _policy_for_job(ai: AiValidationSettings, rules: ValidationSettings,
     return ai_validation.build_policy(ai, rules, cards, [t for t, _ in model_registry.SLOTS.values()])
 
 
+PATH_WINDOW_S = 10.0        # fixes looked at on each side of a detection's frame
+
+
+def _on_path(ctx: _JobContext, osd: OSDData, frame_num: int) -> OSDData:
+    """The read of a detection's frame with its position taken from the vehicle's trajectory at that
+    frame's time (gps_path): no delay of one read interval, no median of old reads when the frame gave
+    no fix, no misread digit. Unchanged when the trajectory has no fix on each side of the frame."""
+    t = ctx.video_time(frame_num)
+    if t is None:
+        return osd
+    fixes = [(s.t_s, s.lat, s.lon) for s in ctx.ego.window(t - PATH_WINDOW_S, t + PATH_WINDOW_S, pad=0.0)
+             if s.lat is not None and s.lon is not None]
+    found = gps_path.refine(osd.latitude, osd.longitude, osd.gps_interpolated, osd.gps_source, fixes, t)
+    if found is None:
+        return osd
+    lat, lon, source = found
+    if source != osd.gps_source:
+        logger.info(f"[Job {ctx.job.id}] frame={frame_num} position from the trajectory "
+                    f"({osd.gps_source or 'none'} {osd.latitude},{osd.longitude} → {lat},{lon})")
+    return dataclasses.replace(osd, latitude=lat, longitude=lon, gps_interpolated=False, gps_source=source)
+
+
 async def _store_detection(db, ctx: _JobContext, det_id: str, model_key: str, det_type: str, subtype,
                            conf: float, frame_num: int, box, osd: OSDData, img_url, crop_url,
                            annotated: np.ndarray, verifier_score: Optional[float] = None, *,
@@ -688,6 +711,7 @@ async def _store_detection(db, ctx: _JobContext, det_id: str, model_key: str, de
     `rule_reject` (code, reason): a rule set already rejected it (parked
     vehicles stored for review) — the mode / audit sampling still apply."""
     job = ctx.job
+    osd = _on_path(ctx, osd, frame_num)
     loc_status, loc_source = wf.location_status_for(osd.latitude, osd.longitude, osd.gps_interpolated,
                                                     osd.gps_source)
     if rule_reject is not None:
@@ -901,11 +925,11 @@ async def process_source(
     pvs: ParkedVehicleSettings = await get_section(db, "parked_vehicle")  # type: ignore[assignment]
     ctx = _JobContext(job, source_path, fps, rules, await hazard_service.load_context(db),
                       _policy_for_job(ai, rules, pvs), ai=ai, pvs=pvs)
-    if ai.ignore_boxes_on_road_users and pv.MODEL_KEY not in _models:
+    if (ai.ignore_boxes_on_road_users or ai.skip_inside_view) and pv.MODEL_KEY not in _models:
         try:
             await asyncio.to_thread(_load_models, [pv.MODEL_KEY])
-        except Exception as exc:                      # the rule is then skipped
-            logger.warning(f"[Job {job.id}] vehicles model not loaded for the road-user rule: {exc}")
+        except Exception as exc:                      # the rules are then skipped
+            logger.warning(f"[Job {job.id}] vehicles model not loaded for the road-user and inside-view rules: {exc}")
     if pv.MODEL_KEY in _models:
         ctx.road_user_class_ids = _vehicle_class_ids(_models[pv.MODEL_KEY], [*pvs.vehicle_classes, *ROAD_USER_CLASSES])
         ctx.vehicle_class_ids = _vehicle_class_ids(_models[pv.MODEL_KEY], pvs.vehicle_classes)
@@ -924,13 +948,25 @@ async def process_source(
         ctx.neighbours = _NeighbourFrames(source_path, fps, total)
     track: list = []
     stats = _Stats()
-    if ai.ignore_cabin_boxes and total > 1:
+    if (ai.ignore_cabin_boxes or ai.skip_inside_view) and total > 1:
         frames = await asyncio.to_thread(cabin_mask.sample_frames, source_path, total, ai.cabin_mask_frames)
-        ctx.cabin = cabin_mask.build(frames)
+        view = await _camera_view(job, frames, ai) if ai.skip_inside_view else None
+        if view is not None and view.inside:
+            # Not a road view: nothing of it is analysed (no detection, no journey, no road analysis).
+            del frames
+            cap.release()
+            if ctx.neighbours is not None:
+                ctx.neighbours.close()
+            _unload_models()
+            job_service.record_event(db, job.id, "inside_view", details=view.details())
+            await db.commit()
+            raise PermanentJobError(INSIDE_VIEW_ERROR)
+        if ai.ignore_cabin_boxes:
+            ctx.cabin = cabin_mask.build(frames)
+            stats.cabin_coverage = ctx.cabin.coverage if ctx.cabin is not None else None
+            logger.info(f"[Job {job.id}] Cabin mask: "
+                        + (f"{ctx.cabin.coverage:.1%} of the frame" if ctx.cabin else "none (too few frames or vehicle hardly moving)"))
         del frames
-        stats.cabin_coverage = ctx.cabin.coverage if ctx.cabin is not None else None
-        logger.info(f"[Job {job.id}] Cabin mask: "
-                    + (f"{ctx.cabin.coverage:.1%} of the frame" if ctx.cabin else "none (too few frames or vehicle hardly moving)"))
     logger.info(f"[Job {job.id}] Video opened — {total} frames @ {fps:.1f}fps, sampling {skips}")
 
     geo_seen: dict = {key: [] for key in _DETECTORS}
@@ -973,6 +1009,28 @@ async def process_source(
     logger.info(f"[Job {job.id}] DONE — {stats.count} detections in {frame_num} frames"
                 + (f" — vehicle verdicts {stats.vehicle_verdicts}" if stats.vehicle_verdicts else ""))
     return "done"
+
+
+# Error of a job stopped because its video is not a road view (shown in the console's job list).
+INSIDE_VIEW_ERROR = ("Inside view: the camera faces the driver or the cabin, not the road — video not analysed. "
+                     "Send the road camera's file instead.")
+
+
+async def _camera_view(job, frames: list, ai: AiValidationSettings) -> Optional[camera_view.ViewVerdict]:
+    """Road view or inside view (camera_view), from the frames sampled over the video. None when it
+    cannot be told (no vehicles model, too few frames, detector error): the video is then analysed."""
+    model = _models.get(pv.MODEL_KEY)
+    if model is None:
+        return None
+    try:
+        view = await asyncio.to_thread(camera_view.from_frames, model, frames, min_share=ai.inside_view_min_share)
+    except Exception as exc:
+        logger.warning(f"[Job {job.id}] camera view not checked: {exc}")
+        return None
+    if view is not None:
+        logger.info(f"[Job {job.id}] Camera view: {'INSIDE' if view.inside else 'road'} — a close person at the "
+                    f"same place in {view.anchored_frames}/{view.frames} frames")
+    return view
 
 
 async def _road_analysis(db, job, source_path: str, heartbeat=None) -> None:

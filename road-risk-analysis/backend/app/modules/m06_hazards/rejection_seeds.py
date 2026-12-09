@@ -28,6 +28,7 @@ SEED_REASONS: list[tuple[str, str, str, str, str]] = [
     ("all", "image_quality",  "Poor image quality", "Frame is too blurry, dark, or overexposed to confirm", UNUSABLE),
     ("all", "duplicate",      "Duplicate detection", "Same hazard already captured in a nearby frame", REDUNDANT),
     ("all", "out_of_frame",   "Out of frame",       "Object is partially cut off and cannot be confirmed", UNUSABLE),
+    ("all", "inside_view",    "Inside view",        "The video comes from the camera facing the driver or the cabin, not from the road camera", UNUSABLE),
     ("all", "low_confidence", "Low confidence",     "Automatically rejected: confidence below the configured threshold", UNUSABLE),
     ("all", "ai_verifier",    "Rejected by AI verifier", "Automatically rejected: the crop classifier judged it is not this hazard type", FP),
     ("all", "not_seen_again", "Not seen again",     "Automatically rejected: its cluster was never confirmed and was not seen again on later valid video passes (dismissed candidate)", UNUSABLE),
