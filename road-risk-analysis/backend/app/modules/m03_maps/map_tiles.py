@@ -1,9 +1,11 @@
 """
 Resolves which base map a given user sees (RRAP-01-012, RRAP-03-001/002).
 
-OpenStreetMap is the free default. Google is used only when the user (or
-the platform default) asks for it AND a Google Maps Platform key has been
-entered in Settings → Platform → Maps. Google raster tiles come from the
+OpenStreetMap is the free default. Google is used only when the caller's
+account is set to it (or the platform default is) AND a Google Maps Platform
+key has been entered in Settings → Platform → Maps. Which account: an
+administrator sets it in Users → the account → Map; an account cannot give
+itself the Google map (PATCH /auth/me answers 403 google_map_by_admin). Google raster tiles come from the
 Map Tiles API (enable "Map Tiles API" on the key's Cloud project), which
 needs a session token; tokens are cached until shortly before they expire.
 
@@ -81,6 +83,9 @@ def _osm(cfg: MapSettings, requested: str, reason: str | None = None) -> TileCon
 
 
 async def resolve_tiles(cfg: MapSettings, user_pref: str | None) -> TileConfig:
+    """The base map for a caller: the map set on its account (`map_provider` — the Google map is given
+    to an account by an administrator, Users → the account → Map), else the platform default. Google
+    needs a key and has to answer; otherwise OpenStreetMap with the reason."""
     requested = cfg.default_provider if user_pref in (None, "default") else user_pref
     if requested != "google":
         return _osm(cfg, requested)

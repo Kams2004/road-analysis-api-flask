@@ -92,6 +92,28 @@ _INVITE = {
 }
 
 
+# The app's reset: a code to type, not a link to open (the app is called Ym@ne IDA).
+_RESET_CODE = {
+    "en": ("Your Ym@ne IDA code: {code}",
+           "Hello {name},\n\nHere is the code to choose a new password in the Ym@ne IDA app:\n\n{code}\n\n"
+           "It works for {minutes} minutes.\n\n"
+           "If you did not ask for it, ignore this e-mail: your password stays as it is."),
+    "fr": ("Votre code Ym@ne IDA : {code}",
+           "Bonjour {name},\n\nVoici le code pour choisir un nouveau mot de passe dans l'application Ym@ne IDA :\n\n{code}\n\n"
+           "Il est valable {minutes} minutes.\n\n"
+           "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas."),
+    "es": ("Su código Ym@ne IDA: {code}",
+           "Hola {name}:\n\nEste es el código para elegir una nueva contraseña en la aplicación Ym@ne IDA:\n\n{code}\n\n"
+           "Es válido durante {minutes} minutos.\n\n"
+           "Si usted no lo ha pedido, ignore este correo: su contraseña no cambia."),
+}
+
+
+def render_reset_code(lang: str, **kw) -> tuple[str, str]:
+    subject, body = _RESET_CODE.get(lang, _RESET_CODE["en"])
+    return subject.format(**kw), body.format(**kw)
+
+
 def render_reset(lang: str, invite: bool, **kw) -> tuple[str, str]:
     table = _INVITE if invite else _RESET
     subject, body = table.get(lang, table["en"])

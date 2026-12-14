@@ -11,6 +11,7 @@ Mobile app (docs/spec-mobile-app.md): /auth/mobile/register and
 signs in (or creates a mobile account) from a Google ID token. All three
 return the same LoginOut as /auth/login, MFA included.
 """
+import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request
@@ -26,12 +27,12 @@ from app.core.security import (
 )
 from app.core.db.session import get_db
 from app.modules.m01_security.models.auth_token import PasswordResetToken, SessionStage
-from app.modules.m01_security.models.user import AccountType, Language, User, UserStatus
+from app.modules.m01_security.models.user import AccountType, Language, MapProvider, User, UserStatus
 from app.modules.m01_security.schemas import (
     ActivityIn, AuthConfigOut, CaptchaPublic, ForgotPasswordIn, GoogleLoginIn, GooglePublic, LoginIn,
     LoginOut, MeOut, MessageOut, MfaDisableIn, MfaEnableIn, MfaSetupIn, MfaSetupOut, MfaVerifyIn,
-    MobileLoginIn, MobileRegisterIn, PasswordChangeIn, ProfileUpdateIn, ResetCheckIn, ResetCheckOut,
-    ResetPasswordIn,
+    MobileForgotPasswordIn, MobileLoginIn, MobileRegisterIn, MobileResetPasswordIn, PasswordChangeIn,
+    ProfileUpdateIn, ResetCheckIn, ResetCheckOut, ResetPasswordIn,
 )
 from app.core import audit, rate_limit
 from app.modules.m01_security import google_signin
@@ -40,8 +41,11 @@ from app.modules.m01_security.auth_service import (
     mfa_required_for, revoke_sessions, security_settings,
 )
 from app.modules.m01_security.captcha import CaptchaUnavailable, verify_captcha
-from app.core.email_service import EmailNotConfigured, EmailSendError, render_reset, send_email
+from app.core.email_service import (
+    EmailNotConfigured, EmailSendError, render_reset, render_reset_code, send_email, smtp_configured,
+)
 from app.core.settings_service import CaptchaSettings, GoogleSigninSettings, get_section
+from app.core.storage.redis_client import get_redis
 
 router = APIRouter()
 
@@ -424,13 +428,28 @@ async def me(db: AsyncSession = Depends(get_db), principal: Principal = Depends(
     return me_out(principal.user, await security_settings(db))
 
 
-@router.patch("/me", response_model=MeOut, summary="Update the own profile")
+def may_take_google_map(principal: Principal, wanted) -> bool:
+    """Whether the signed-in account may set its own map to `wanted`. The Google map spends the
+    platform's key: an account that does not have it gets it from an administrator, not from itself."""
+    if wanted != MapProvider.google or principal.user.map_provider == MapProvider.google:
+        return True
+    return principal.can("users", "edit")
+
+
+@router.patch("/me", response_model=MeOut, summary="Update the own profile",
+              responses=errors(err(403, "google_map_by_admin", "The Google map is given to an account by an administrator.")))
 async def update_me(body: ProfileUpdateIn, request: Request, db: AsyncSession = Depends(get_db),
                     principal: Principal = Depends(account_user)):
     """Changes name, phone, WhatsApp, language and/or map provider. Omitted fields are unchanged; an
-    empty `full_name` is ignored. Audited as `user.profile.update` with a diff."""
+    empty `full_name` is ignored. Audited as `user.profile.update` with a diff.
+
+    The Google map is given to an account by an administrator (Users → the account → Map): an
+    account cannot switch itself to `google` (`403 google_map_by_admin`) unless it manages users;
+    it can always go back to `default` or `osm`."""
     user = principal.user
     changes = body.model_dump(exclude_unset=True)
+    if not may_take_google_map(principal, changes.get("map_provider")):
+        raise api_error(403, "google_map_by_admin", "The Google map is given to an account by an administrator.")
     before = {k: getattr(user, k) for k in changes}
     for k, v in changes.items():
         if k == "full_name" and not v:
@@ -549,5 +568,131 @@ async def reset_password(body: ResetPasswordIn, request: Request, db: AsyncSessi
     row.used_at = datetime.utcnow()
     await revoke_sessions(db, user.id)
     audit.record(db, request, "auth.password.reset", object_type="user", object_id=user.id, actor_label=user.email)
+    await db.commit()
+    return MessageOut(message="Password updated. You can now sign in.")
+
+
+# ── Password reset in the mobile app: a code typed in the app ────────────────
+#
+# The app has no page a link could open, so its account gets six digits by e-mail and types them
+# next to the new password. Six digits are guessable where a link's token is not, hence:
+#   · the code lives RESET_CODE_MINUTES at most and dies after RESET_CODE_TRIES wrong answers;
+#   · an account gets RESET_CODES_PER_HOUR codes and RESET_WRONG_PER_HOUR wrong answers an hour,
+#     whatever the number of codes — about one chance in 3,000 a day for someone who keeps trying,
+#     each try's code landing in the owner's mailbox;
+#   · console accounts (roles, MFA) do not get a code: they receive the console's link instead.
+# Codes are kept in Redis (hashed, with their own lifetime), apart from the links' tokens: nothing
+# typed on the console's reset page can match one.
+
+RESET_CODE_MINUTES = 15
+RESET_CODE_TRIES = 5
+RESET_CODES_PER_HOUR = 5
+RESET_WRONG_PER_HOUR = 10
+
+_GENERIC_CODE = "If an active account matches this e-mail, a code has been sent to it."
+_E_NO_EMAIL = err(503, "email_unavailable", "Password reset by e-mail is not available yet. Contact the support.")
+_E_CODE = err(400, "invalid_reset_code", "This code is wrong or no longer valid. Ask for a new one.")
+
+
+def _code_key(user_id: str) -> str:
+    return f"auth:reset_code:{user_id}"
+
+
+def _code_hash(user_id: str, code: str) -> str:
+    return hash_token(f"reset-code:{user_id}:{code}")
+
+
+@router.post("/mobile/password/forgot", response_model=MessageOut, summary="Request a password-reset code (mobile app)",
+             responses=errors(_E_NO_EMAIL))
+async def mobile_forgot_password(body: MobileForgotPasswordIn, request: Request, db: AsyncSession = Depends(get_db),
+                                 client: Principal = Depends(api_client)):
+    """E-mails a six-digit code (valid 15 minutes, five tries) to an active app account; the app then
+    calls `POST /auth/mobile/password/reset`. The answer is the same whether or not the account
+    exists. A console account receives the console's reset link instead of a code.
+
+    **Limits:** one e-mail a minute and five an hour per account. `503 email_unavailable` while no
+    e-mail server is configured (Settings → Platform → E-mail) — said to everybody, before any
+    account is looked up. Audited as `auth.password.forgot`."""
+    if not smtp_configured(await get_section(db, "smtp")):  # type: ignore[arg-type]
+        raise api_error(503, "email_unavailable", "Password reset by e-mail is not available yet. Contact the support.")
+    email = body.email.strip().lower()
+    user = await find_user(db, email) if "@" in email else None
+    if user is None or user.status != UserStatus.active:
+        await audit.record_now(request, "auth.password.forgot", outcome="failure", actor_label=email[:200],
+                               details={"reason": "no_active_account", "client": client.label})
+        return MessageOut(message=_GENERIC_CODE)
+    if (not await rate_limit.allow(f"reset_code_minute:{user.id}", 1, 60)
+            or not await rate_limit.allow(f"reset_code_hour:{user.id}", RESET_CODES_PER_HOUR, 3600)):
+        return MessageOut(message=_GENERIC_CODE)
+
+    sec = await security_settings(db)
+    if (user.account_type or AccountType.staff) != AccountType.mobile:
+        link = await issue_reset_link(db, user, sec.reset_token_minutes)
+        await db.commit()
+        subject, text = render_reset(user.language.value, False, name=user.full_name,
+                                     minutes=sec.reset_token_minutes, link=link)
+        sent = "link"
+    else:
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        minutes = min(RESET_CODE_MINUTES, sec.reset_token_minutes)
+        r = get_redis()
+        await r.delete(_code_key(user.id) + ":wrong")
+        await r.set(_code_key(user.id), _code_hash(user.id, code), ex=minutes * 60)      # replaces an earlier code
+        subject, text = render_reset_code(user.language.value, name=user.full_name, minutes=minutes, code=code)
+        sent = "code"
+    outcome, reason = "success", None
+    try:
+        await send_email(db, user.email, subject, text)
+    except (EmailNotConfigured, EmailSendError) as exc:
+        outcome, reason = "failure", str(exc)
+    details = {"sent": sent, "client": client.label}
+    if reason:
+        details["email_error"] = reason
+    await audit.record_now(request, "auth.password.forgot", outcome=outcome, object_type="user",
+                           object_id=user.id, actor_label=user.email, details=details)
+    return MessageOut(message=_GENERIC_CODE)
+
+
+@router.post("/mobile/password/reset", response_model=MessageOut, summary="Reset the password with a code (mobile app)",
+             responses=errors(_E_CODE, _E_WEAK))
+async def mobile_reset_password(body: MobileResetPasswordIn, request: Request, db: AsyncSession = Depends(get_db),
+                                client: Principal = Depends(api_client)):
+    """Sets a new password with the code of `POST /auth/mobile/password/forgot`: consumes the code,
+    clears the lockout and signs out every session of the account — the app then signs in again.
+
+    A wrong code counts: the code dies after five wrong answers, and an account takes ten wrong
+    answers an hour at most. A password the policy refuses (`422 weak_password`) leaves the code
+    usable. Audited as `auth.password.reset`."""
+    email = body.email.strip().lower()
+    user = await find_user(db, email) if "@" in email else None
+    refused = api_error(400, "invalid_reset_code", "This code is wrong or no longer valid. Ask for a new one.")
+    if user is None or user.status != UserStatus.active:
+        raise refused
+    r = get_redis()
+    stored = await r.get(_code_key(user.id))
+    if isinstance(stored, bytes):
+        stored = stored.decode()
+    if not stored:
+        raise refused
+    if not secrets.compare_digest(stored, _code_hash(user.id, body.code)):
+        wrong = await r.incr(_code_key(user.id) + ":wrong")
+        await r.expire(_code_key(user.id) + ":wrong", RESET_CODE_MINUTES * 60)
+        within_hour = await rate_limit.allow(f"reset_code_wrong:{user.id}", RESET_WRONG_PER_HOUR, 3600)
+        if wrong >= RESET_CODE_TRIES or not within_hour:
+            await r.delete(_code_key(user.id), _code_key(user.id) + ":wrong")
+        await audit.record_now(request, "auth.password.reset", outcome="failure", object_type="user",
+                               object_id=user.id, actor_label=user.email,
+                               details={"reason": "wrong_code", "wrong": int(wrong), "client": client.label})
+        raise refused
+    sec = await security_settings(db)
+    _check_password_policy(body.new_password, sec.password_min_length)
+    user.password_hash = hash_password(body.new_password)
+    user.password_changed_at = datetime.utcnow()
+    user.failed_login_count = 0
+    user.locked_until = None
+    await r.delete(_code_key(user.id), _code_key(user.id) + ":wrong")
+    await revoke_sessions(db, user.id)
+    audit.record(db, request, "auth.password.reset", object_type="user", object_id=user.id, actor_label=user.email,
+                 details={"method": "code", "client": client.label})
     await db.commit()
     return MessageOut(message="Password updated. You can now sign in.")

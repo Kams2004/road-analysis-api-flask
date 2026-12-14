@@ -42,6 +42,7 @@ VIEW, EDIT, DELETE = "view", "edit", "delete"
 _AUTH_CLIENT = {
     ("GET", "/auth/config"), ("POST", "/auth/mobile/register"), ("POST", "/auth/mobile/login"),
     ("POST", "/auth/google"), ("POST", "/auth/mfa/verify"),
+    ("POST", "/auth/mobile/password/forgot"), ("POST", "/auth/mobile/password/reset"),
     ("GET", "/auth/me"), ("PATCH", "/auth/me"), ("POST", "/auth/me/password"), ("POST", "/auth/logout"),
 }
 

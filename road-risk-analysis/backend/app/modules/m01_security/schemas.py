@@ -179,6 +179,19 @@ class ResetPasswordIn(BaseModel):
     new_password: str = Field(..., description="Must satisfy the password policy.")
 
 
+class MobileForgotPasswordIn(BaseModel):
+    """Ask for a password-reset code from the mobile app — the API key replaces the CAPTCHA."""
+    email: str = Field(..., max_length=254, examples=["jean.mbarga@example.com"])
+
+
+class MobileResetPasswordIn(BaseModel):
+    """Choose a new password in the mobile app with the code received by e-mail."""
+    email: str = Field(..., max_length=254, examples=["jean.mbarga@example.com"])
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^[0-9]{6}$", description="The six digits of the e-mail.",
+                      examples=["482913"])
+    new_password: str = Field(..., description="Must satisfy the password policy.")
+
+
 class ActivityIn(BaseModel):
     """A screen opened in the web console."""
     screen: str = Field(..., max_length=200, examples=["/validations/queue"])

@@ -37,9 +37,10 @@ class MapConfigOut(BaseModel):
 @router.get("/", response_model=MapConfigOut, summary="Get the base map to display",
             openapi_extra={"x-access": "any_caller"})
 async def map_config(db: AsyncSession = Depends(get_db), principal: Principal = Depends(get_principal)):
-    """Tiles for the caller: a signed-in user gets their own provider preference (RRAP-01-012), the
-    mobile app (API key) and anonymous callers get the platform default (Settings → Platform → Maps).
-    When Google is requested but not configured or unreachable, OpenStreetMap is served with a
+    """Tiles for the caller: a signed-in user gets the map set on their account (RRAP-01-012 — the
+    Google map is given to an account by an administrator, Users → the account → Map), the mobile app
+    before sign-in (API key) and anonymous callers get the platform default (Settings → Platform →
+    Maps). When Google is requested but not configured or unreachable, OpenStreetMap is served with a
     `fallback_reason`."""
     if settings.AUTH_ENFORCED and principal.kind == "anonymous":
         raise api_error(401, "not_authenticated", "Please sign in.")

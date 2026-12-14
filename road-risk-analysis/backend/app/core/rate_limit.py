@@ -41,6 +41,7 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/auth/google", "RATE_LIMIT_AUTH_PER_MIN"),
     ("POST", "/auth/mfa/verify", "RATE_LIMIT_AUTH_PER_MIN"),
     ("POST", "/auth/password/", "RATE_LIMIT_AUTH_PER_MIN"),
+    ("POST", "/auth/mobile/password/", "RATE_LIMIT_AUTH_PER_MIN"),
     ("GET", "/labelstudio/image/", "RATE_LIMIT_PUBLIC_PER_MIN"),
 )
 

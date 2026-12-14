@@ -1288,7 +1288,7 @@
           "Authentication"
         ],
         "summary": "Update the own profile",
-        "description": "Changes name, phone, WhatsApp, language and/or map provider. Omitted fields are unchanged; an\nempty `full_name` is ignored. Audited as `user.profile.update` with a diff.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`).",
+        "description": "Changes name, phone, WhatsApp, language and/or map provider. Omitted fields are unchanged; an\nempty `full_name` is ignored. Audited as `user.profile.update` with a diff.\n\nThe Google map is given to an account by an administrator (Users → the account → Map): an\naccount cannot switch itself to `google` (`403 google_map_by_admin`) unless it manages users;\nit can always go back to `default` or `osm`.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`).",
         "operationId": "update_me",
         "requestBody": {
           "content": {
@@ -1343,6 +1343,27 @@
                       "detail": {
                         "code": "invalid_api_key",
                         "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `google_map_by_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "google_map_by_admin": {
+                    "summary": "google_map_by_admin",
+                    "value": {
+                      "detail": {
+                        "code": "google_map_by_admin",
+                        "message": "The Google map is given to an account by an administrator."
                       }
                     }
                   }
@@ -1814,6 +1835,226 @@
         },
         "security": [],
         "x-api-key": false
+      }
+    },
+    "/auth/mobile/password/forgot": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Request a password-reset code (mobile app)",
+        "description": "E-mails a six-digit code (valid 15 minutes, five tries) to an active app account; the app then\ncalls `POST /auth/mobile/password/reset`. The answer is the same whether or not the account\nexists. A console account receives the console's reset link instead of a code.\n\n**Limits:** one e-mail a minute and five an hour per account. `503 email_unavailable` while no\ne-mail server is configured (Settings → Platform → E-mail) — said to everybody, before any\naccount is looked up. Audited as `auth.password.forgot`.\n\n---\n**Authentication:** API key (`X-API-Key`) of a registered client (mobile app).",
+        "operationId": "mobile_forgot_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileForgotPasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `api_key_required`, `invalid_api_key`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "api_key_required": {
+                    "summary": "api_key_required",
+                    "value": {
+                      "detail": {
+                        "code": "api_key_required",
+                        "message": "This endpoint requires an API key."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable — `email_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "email_unavailable": {
+                    "summary": "email_unavailable",
+                    "value": {
+                      "detail": {
+                        "code": "email_unavailable",
+                        "message": "Password reset by e-mail is not available yet. Contact the support."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      }
+    },
+    "/auth/mobile/password/reset": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Reset the password with a code (mobile app)",
+        "description": "Sets a new password with the code of `POST /auth/mobile/password/forgot`: consumes the code,\nclears the lockout and signs out every session of the account — the app then signs in again.\n\nA wrong code counts: the code dies after five wrong answers, and an account takes ten wrong\nanswers an hour at most. A password the policy refuses (`422 weak_password`) leaves the code\nusable. Audited as `auth.password.reset`.\n\n---\n**Authentication:** API key (`X-API-Key`) of a registered client (mobile app).",
+        "operationId": "mobile_reset_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileResetPasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — `invalid_reset_code`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "invalid_reset_code": {
+                    "summary": "invalid_reset_code",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_reset_code",
+                        "message": "This code is wrong or no longer valid. Ask for a new one."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `api_key_required`, `invalid_api_key`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "api_key_required": {
+                    "summary": "api_key_required",
+                    "value": {
+                      "detail": {
+                        "code": "api_key_required",
+                        "message": "This endpoint requires an API key."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity — `weak_password`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "weak_password": {
+                    "summary": "weak_password",
+                    "value": {
+                      "detail": {
+                        "code": "weak_password",
+                        "message": "Password must contain at least 10 characters, a digit.",
+                        "requirements": [
+                          "at least 10 characters",
+                          "a digit"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
       }
     },
     "/users/": {
@@ -5211,7 +5452,7 @@
           "Map configuration"
         ],
         "summary": "Get the base map to display",
-        "description": "Tiles for the caller: a signed-in user gets their own provider preference (RRAP-01-012), the\nmobile app (API key) and anonymous callers get the platform default (Settings → Platform → Maps).\nWhen Google is requested but not configured or unreachable, OpenStreetMap is served with a\n`fallback_reason`.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
+        "description": "Tiles for the caller: a signed-in user gets the map set on their account (RRAP-01-012 — the\nGoogle map is given to an account by an administrator, Users → the account → Map), the mobile app\nbefore sign-in (API key) and anonymous callers get the platform default (Settings → Platform →\nMaps). When Google is requested but not configured or unreachable, OpenStreetMap is served with a\n`fallback_reason`.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
         "operationId": "map_config",
         "responses": {
           "200": {
@@ -51125,6 +51366,24 @@
         "title": "MobileConfigOut",
         "description": "Runtime configuration of the mobile app, one object per settings section."
       },
+      "MobileForgotPasswordIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Email",
+            "examples": [
+              "jean.mbarga@example.com"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "MobileForgotPasswordIn",
+        "description": "Ask for a password-reset code from the mobile app — the API key replaces the CAPTCHA."
+      },
       "MobileHazardOut": {
         "properties": {
           "vote_max_distance_m": {
@@ -51233,6 +51492,42 @@
         ],
         "title": "MobileRegisterIn",
         "description": "Self-registration from the mobile app (creates a `mobile` account without roles)."
+      },
+      "MobileResetPasswordIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Email",
+            "examples": [
+              "jean.mbarga@example.com"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 6,
+            "minLength": 6,
+            "pattern": "^[0-9]{6}$",
+            "title": "Code",
+            "description": "The six digits of the e-mail.",
+            "examples": [
+              "482913"
+            ]
+          },
+          "new_password": {
+            "type": "string",
+            "title": "New Password",
+            "description": "Must satisfy the password policy."
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "code",
+          "new_password"
+        ],
+        "title": "MobileResetPasswordIn",
+        "description": "Choose a new password in the mobile app with the code received by e-mail."
       },
       "MobileSettings": {
         "properties": {
