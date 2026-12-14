@@ -4525,7 +4525,7 @@
           "Platform settings"
         ],
         "summary": "Test the Google Maps key",
-        "description": "Opens a Google Map Tiles session with the saved key (the Map Tiles API must be enabled on the\nCloud project).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`",
+        "description": "Tries the saved key on every Google service an account on the Google map uses: the map tiles\n(Map Tiles API — also the traffic layer, the satellite view and the relief view), the place search (Places API\n(New)), the place names (Geocoding API) and the routes with traffic (Routes API). Each is an API\nto enable on the key's Cloud project. `502` when the map itself cannot be opened; otherwise the\nlist says which services answer — the others are served by OpenStreetMap.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`",
         "operationId": "test_google_maps",
         "responses": {
           "200": {
@@ -4533,7 +4533,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageOut"
+                  "$ref": "#/components/schemas/MapsTestOut"
                 }
               }
             }
@@ -5452,8 +5452,29 @@
           "Map configuration"
         ],
         "summary": "Get the base map to display",
-        "description": "Tiles for the caller: a signed-in user gets the map set on their account (RRAP-01-012 — the\nGoogle map is given to an account by an administrator, Users → the account → Map), the mobile app\nbefore sign-in (API key) and anonymous callers get the platform default (Settings → Platform →\nMaps). When Google is requested but not configured or unreachable, OpenStreetMap is served with a\n`fallback_reason`.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
+        "description": "Tiles for the caller: a signed-in user gets the map set on their account (RRAP-01-012 — the\nGoogle map is given to an account by an administrator, Users → the account → Map), the mobile app\nbefore sign-in (API key) and anonymous callers get the platform default (Settings → Platform →\nMaps). When Google is requested but not configured or unreachable, OpenStreetMap is served with a\n`fallback_reason`.\n\nAn account on the Google map also gets the live traffic layer, the satellite view and the Google\nservices (`services`): search, place names and routes with traffic. Each is an API of the key's\nCloud project; one that is not enabled is answered by the OpenStreetMap service instead.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
         "operationId": "map_config",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 10
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Language of the caller (`fr`, `en`, `es`): the labels of the Google tiles are drawn in it. Default: the language of the settings.",
+              "title": "Lang"
+            },
+            "description": "Language of the caller (`fr`, `en`, `es`): the labels of the Google tiles are drawn in it. Default: the language of the settings."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5500,6 +5521,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -5582,6 +5613,825 @@
           }
         ],
         "x-api-key": true
+      }
+    },
+    "/maps/search": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Search places (autocomplete)",
+        "description": "Places of Cameroon whose name starts like `q`, nearer ones first when the position is given.\nGoogle Places for an account on the Google map; OpenStreetMap (Photon, then Nominatim) for the\nothers, and when Google does not answer or finds nothing.\n\n---\n**Authentication:** Any signed-in user (`Authorization: Bearer`) — no module permission needed.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 200,
+              "description": "Text typed by the user (2–200 characters).",
+              "examples": [
+                "Bafous"
+              ],
+              "title": "Q"
+            },
+            "description": "Text typed by the user (2–200 characters)."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10,
+              "description": "Language of the names.",
+              "default": "fr",
+              "title": "Lang"
+            },
+            "description": "Language of the names."
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 90,
+                  "minimum": -90
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where the user is: nearer places first.",
+              "title": "Lat"
+            },
+            "description": "Where the user is: nearer places first."
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 180,
+                  "minimum": -180
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where the user is (with `lat`).",
+              "title": "Lon"
+            },
+            "description": "Where the user is (with `lat`)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10,
+              "minimum": 1,
+              "description": "Maximum number of places (1–10).",
+              "default": 6,
+              "title": "Limit"
+            },
+            "description": "Maximum number of places (1–10)."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An identifier of the typing session, made up by the app (8–36 letters, digits, `-`, `_`), the same for every keystroke and for `GET /maps/place`: Google bills one search instead of one request per keystroke.",
+              "title": "Session"
+            },
+            "description": "An identifier of the typing session, made up by the app (8–36 letters, digits, `-`, `_`), the same for every keystroke and for `GET /maps/place`: Google bills one search instead of one request per keystroke."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapSearchOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failed — `geocoding_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "geocoding_failed": {
+                    "summary": "geocoding_failed",
+                    "value": {
+                      "detail": {
+                        "code": "geocoding_failed",
+                        "message": "The place search service is unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-api-key": false
+      }
+    },
+    "/maps/place": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Get the position of a place found by Google",
+        "description": "Position and name of the place the user chose among those Google found.\n\n---\n**Authentication:** Any signed-in user (`Authorization: Bearer`) — no module permission needed.",
+        "operationId": "place",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 300,
+              "description": "`place_id` of a place returned by `GET /maps/search`.",
+              "title": "Id"
+            },
+            "description": "`place_id` of a place returned by `GET /maps/search`."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10,
+              "description": "Language of the names.",
+              "default": "fr",
+              "title": "Lang"
+            },
+            "description": "Language of the names."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `session` given to the search.",
+              "title": "Session"
+            },
+            "description": "The `session` given to the search."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `place_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "place_not_found": {
+                    "summary": "place_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "place_not_found",
+                        "message": "This place was not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `google_map_only`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "google_map_only": {
+                    "summary": "google_map_only",
+                    "value": {
+                      "detail": {
+                        "code": "google_map_only",
+                        "message": "This place comes from the Google map, which this account does not use."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity — `invalid_place`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "invalid_place": {
+                    "summary": "invalid_place",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_place",
+                        "message": "Unknown place."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failed — `geocoding_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "geocoding_failed": {
+                    "summary": "geocoding_failed",
+                    "value": {
+                      "detail": {
+                        "code": "geocoding_failed",
+                        "message": "The place search service is unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-api-key": false
+      }
+    },
+    "/maps/reverse": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Get the place name of a position",
+        "description": "Road, quarter, town, region and country of a position. Google Geocoding for an account on the\nGoogle map — where it has no road name or no quarter, OpenStreetMap completes those two;\nNominatim for the other accounts.\n\n---\n**Authentication:** Any signed-in user (`Authorization: Bearer`) — no module permission needed.",
+        "operationId": "reverse",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "maximum": 90,
+              "minimum": -90,
+              "description": "WGS84 latitude (degrees).",
+              "examples": [
+                4.0296
+              ],
+              "title": "Lat"
+            },
+            "description": "WGS84 latitude (degrees)."
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "maximum": 180,
+              "minimum": -180,
+              "description": "WGS84 longitude (degrees).",
+              "examples": [
+                9.6958
+              ],
+              "title": "Lon"
+            },
+            "description": "WGS84 longitude (degrees)."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10,
+              "description": "Language of the names.",
+              "default": "fr",
+              "title": "Lang"
+            },
+            "description": "Language of the names."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapNameOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failed — `geocoding_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "geocoding_failed": {
+                    "summary": "geocoding_failed",
+                    "value": {
+                      "detail": {
+                        "code": "geocoding_failed",
+                        "message": "The place search service is unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-api-key": false
+      }
+    },
+    "/maps/route": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Get driving routes with live traffic",
+        "description": "Driving routes computed by Google Routes with the traffic of the moment: travel time, time lost\nin traffic, slow stretches and the manoeuvres, in the form the app already reads from OSRM.\n\nOnly for an account on the Google map. On any refusal (`409`, `503`) the app computes the route\nas it does for the other accounts (OSRM); travel times then come without traffic.\n\n---\n**Authentication:** Any signed-in user (`Authorization: Bearer`) — no module permission needed.",
+        "operationId": "route",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Start as `lat,lon` (WGS84 degrees).",
+              "examples": [
+                "4.0483,9.7043"
+              ],
+              "title": "From"
+            },
+            "description": "Start as `lat,lon` (WGS84 degrees)."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Destination as `lat,lon`.",
+              "examples": [
+                "4.0789,9.6766"
+              ],
+              "title": "To"
+            },
+            "description": "Destination as `lat,lon`."
+          },
+          {
+            "name": "heading",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 360,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Direction the vehicle is moving, degrees (0 = north): the route starts that way (re-routing while driving — no U-turn on the spot).",
+              "title": "Heading"
+            },
+            "description": "Direction the vehicle is moving, degrees (0 = north): the route starts that way (re-routing while driving — no U-turn on the spot)."
+          },
+          {
+            "name": "alternatives",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also return alternative routes (up to 3 in total).",
+              "default": true,
+              "title": "Alternatives"
+            },
+            "description": "Also return alternative routes (up to 3 in total)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapRouteOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `no_route`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "no_route": {
+                    "summary": "no_route",
+                    "value": {
+                      "detail": {
+                        "code": "no_route",
+                        "message": "No route between these two points."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `google_map_only`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "google_map_only": {
+                    "summary": "google_map_only",
+                    "value": {
+                      "detail": {
+                        "code": "google_map_only",
+                        "message": "Routes with traffic come with the Google map."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity — `invalid_point`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "invalid_point": {
+                    "summary": "invalid_point",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_point",
+                        "message": "`from` must be 'lat,lon'."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable — `google_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "google_unavailable": {
+                    "summary": "google_unavailable",
+                    "value": {
+                      "detail": {
+                        "code": "google_unavailable",
+                        "message": "Google Routes does not answer."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-api-key": false
       }
     },
     "/mobile-config/": {
@@ -30993,7 +31843,7 @@
           "Routes & geocoding"
         ],
         "summary": "Search places (autocomplete)",
-        "description": "Place autocomplete (OpenStreetMap data), restricted to Cameroon and biased towards `viewbox`\n(default: the whole country). Photon first: it matches word prefixes and tolerates typos\n(*Bafous*, *bafousaam* → Bafoussam); results are ranked towns first, then districts, roads last.\nNominatim is the fallback (whole words only). Proxied by the server and cached for 6 hours;\nNominatim calls are throttled to one request per second.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
+        "description": "Place autocomplete, restricted to Cameroon and biased towards `viewbox` (default: the whole\ncountry).\n\n**Account on the Google map**: Google Places. Each place then carries a `place_id` and no\nposition: ask `GET /routes/geocode/place` for the one the user chooses.\n\n**Otherwise** (and when Google does not answer or finds nothing): OpenStreetMap data. Photon\nfirst: it matches word prefixes and tolerates typos (*Bafous*, *bafousaam* → Bafoussam); results\nare ranked towns first, then districts, roads last. Nominatim is the fallback (whole words\nonly). Proxied by the server and cached for 6 hours; Nominatim calls are throttled to one\nrequest per second.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
         "operationId": "geocode_search",
         "parameters": [
           {
@@ -31056,6 +31906,25 @@
               "title": "Limit"
             },
             "description": "Maximum number of places (1–10)."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Google map: an identifier of the typing session, made up by the client (8–36 letters, digits, `-`, `_`) and repeated on `GET /routes/geocode/place` — Google then bills one search, not one request per keystroke.",
+              "title": "Session"
+            },
+            "description": "Google map: an identifier of the typing session, made up by the client (8–36 letters, digits, `-`, `_`) and repeated on `GET /routes/geocode/place` — Google then bills one search, not one request per keystroke."
           }
         ],
         "responses": {
@@ -31185,13 +32054,232 @@
         "x-api-key": false
       }
     },
+    "/routes/geocode/place": {
+      "get": {
+        "tags": [
+          "Routes & geocoding"
+        ],
+        "summary": "Get the position of a place found by Google",
+        "description": "Position (and name) of a place the search returned without one — the places of the Google map.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
+        "operationId": "geocode_place",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 300,
+              "description": "`place_id` of a place returned by the search.",
+              "title": "Id"
+            },
+            "description": "`place_id` of a place returned by the search."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10,
+              "description": "Preferred language of the names.",
+              "default": "fr",
+              "title": "Lang"
+            },
+            "description": "Preferred language of the names."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 36
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `session` given to the search.",
+              "title": "Session"
+            },
+            "description": "The `session` given to the search."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks map:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "map",
+                        "action": "view"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `place_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "place_not_found": {
+                    "summary": "place_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "place_not_found",
+                        "message": "This place was not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `google_map_only`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "google_map_only": {
+                    "summary": "google_map_only",
+                    "value": {
+                      "detail": {
+                        "code": "google_map_only",
+                        "message": "This place comes from the Google map, which this account does not use."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity — `invalid_place`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "invalid_place": {
+                    "summary": "invalid_place",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_place",
+                        "message": "Unknown place."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failed — `geocoding_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "geocoding_failed": {
+                    "summary": "geocoding_failed",
+                    "value": {
+                      "detail": {
+                        "code": "geocoding_failed",
+                        "message": "The place search service is unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "map:view | historical:view | signalements:view | navigate:view | detections:view",
+        "x-api-key": false
+      }
+    },
     "/routes/geocode/reverse": {
       "get": {
         "tags": [
           "Routes & geocoding"
         ],
         "summary": "Get the place name of a position",
-        "description": "Short place name of a position (e.g. *Ndoghem, Douala*) through Nominatim, with the region and\ncountry as `secondary`. When nothing is found, `label` is the formatted coordinates. Cached and\nthrottled like the search.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
+        "description": "Short place name of a position (e.g. *Ndoghem, Douala*), with the region and country as\n`secondary`: Google Geocoding for an account on the Google map (completed by OpenStreetMap where\nGoogle has no road name or quarter), Nominatim otherwise. When nothing is found, `label` is the\nformatted coordinates. Cached and throttled like the search.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
         "operationId": "geocode_reverse",
         "parameters": [
           {
@@ -50743,6 +51831,100 @@
             "type": "boolean",
             "title": "Google Configured",
             "description": "A Google Maps Platform key is configured."
+          },
+          "traffic_tile_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Tile Urls",
+            "description": "Google map only: transparent tiles of the live traffic, to lay over the base map (same `{z}/{x}/{y}` form). Google redraws them every `traffic_refresh_s` seconds. Null on OpenStreetMap."
+          },
+          "traffic_refresh_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Refresh S",
+            "description": "Life of a traffic tile, seconds.",
+            "examples": [
+              60
+            ]
+          },
+          "satellite_tile_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satellite Tile Urls",
+            "description": "Google map only: satellite imagery with the road names, an alternative base map. Null on OpenStreetMap or when the base map already is the satellite one."
+          },
+          "terrain_tile_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terrain Tile Urls",
+            "description": "Google map only: the relief view (shaded terrain with the roads), an alternative base map. Null on OpenStreetMap or when the base map already is the relief one."
+          },
+          "roadmap_tile_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roadmap Tile Urls",
+            "description": "Google map only: the plan view, when the base map of the platform is the satellite or the relief one. Null otherwise."
+          },
+          "services": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "google",
+                "osm"
+              ]
+            },
+            "type": "object",
+            "title": "Services",
+            "description": "Who answers for this caller: `search` (GET /maps/search), `names` (GET /maps/reverse), `routes` (GET /maps/route). `google` when the account is on the Google map and the API is enabled on the key's project; otherwise `osm`.",
+            "examples": [
+              {
+                "names": "google",
+                "routes": "google",
+                "search": "google"
+              }
+            ]
           }
         },
         "type": "object",
@@ -50824,6 +52006,162 @@
         "title": "MapMatchQuality",
         "description": "`GOOD` (confident match), `DEGRADED` (low confidence / large offset),\n`FAILED` (no usable match), `UNAVAILABLE` (OSRM unreachable), `STALE`\n(telemetry too old to be a current position)."
       },
+      "MapNameOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "osm"
+            ],
+            "title": "Provider",
+            "description": "Who answered.",
+            "examples": [
+              "google"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Short name: quarter (or road) and town; the coordinates when nothing is known.",
+            "examples": [
+              "Bell, Douala"
+            ]
+          },
+          "secondary": {
+            "type": "string",
+            "title": "Secondary",
+            "description": "Region and country.",
+            "default": "",
+            "examples": [
+              "Littoral, Cameroun"
+            ]
+          },
+          "road": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Road",
+            "examples": [
+              "Rue Njo-Njo"
+            ]
+          },
+          "locality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locality",
+            "description": "Quarter.",
+            "examples": [
+              "Bell"
+            ]
+          },
+          "district": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "District",
+            "description": "Arrondissement.",
+            "examples": [
+              "Douala Ier"
+            ]
+          },
+          "town": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Town",
+            "examples": [
+              "Douala"
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "examples": [
+              "Littoral"
+            ]
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "examples": [
+              "Cameroun"
+            ]
+          },
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display",
+            "description": "Road, quarter, town.",
+            "examples": [
+              "Rue Njo-Njo, Bell, Douala"
+            ]
+          },
+          "location_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Name",
+            "description": "Road, quarter, region, country — the form stored with a report.",
+            "examples": [
+              "Rue Njo-Njo, Bell, Littoral, Cameroun"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "label"
+        ],
+        "title": "MapNameOut",
+        "description": "Place name of a position."
+      },
       "MapProvider": {
         "type": "string",
         "enum": [
@@ -50832,6 +52170,278 @@
           "google"
         ],
         "title": "MapProvider"
+      },
+      "MapRoute": {
+        "properties": {
+          "polyline": {
+            "type": "string",
+            "title": "Polyline",
+            "description": "Path as an encoded polyline (precision 5: latitude, longitude)."
+          },
+          "distance_m": {
+            "type": "integer",
+            "title": "Distance M",
+            "examples": [
+              7078
+            ]
+          },
+          "duration_s": {
+            "type": "integer",
+            "title": "Duration S",
+            "description": "Travel time with the traffic of the moment, seconds.",
+            "examples": [
+              974
+            ]
+          },
+          "free_flow_s": {
+            "type": "integer",
+            "title": "Free Flow S",
+            "description": "Travel time on a free road, seconds.",
+            "examples": [
+              878
+            ]
+          },
+          "delay_s": {
+            "type": "integer",
+            "title": "Delay S",
+            "description": "Time lost in traffic: `duration_s − free_flow_s`.",
+            "examples": [
+              96
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Main road of the route.",
+            "default": "",
+            "examples": [
+              "N3"
+            ]
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/MapStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "traffic": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "slow",
+                    "jam"
+                  ]
+                }
+              ],
+              "type": "array",
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "type": "array",
+            "title": "Traffic",
+            "description": "Slow stretches: `[first point, last point, how slow]`, the points being indexes in the decoded path.",
+            "examples": [
+              [
+                [
+                  120,
+                  188,
+                  "jam"
+                ]
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "polyline",
+          "distance_m",
+          "duration_s",
+          "free_flow_s",
+          "delay_s",
+          "steps",
+          "traffic"
+        ],
+        "title": "MapRoute",
+        "description": "A driving route with the traffic of the moment."
+      },
+      "MapRouteOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "google",
+            "title": "Provider",
+            "default": "google"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/MapRoute"
+            },
+            "type": "array",
+            "title": "Routes",
+            "description": "Fastest first; up to 3."
+          }
+        },
+        "type": "object",
+        "required": [
+          "routes"
+        ],
+        "title": "MapRouteOut"
+      },
+      "MapSearchOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "osm"
+            ],
+            "title": "Provider",
+            "description": "Who answered.",
+            "examples": [
+              "google"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Places, best first. Those of Google carry a `place_id` and no position: ask `GET /maps/place` for the one the user chooses."
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "items"
+        ],
+        "title": "MapSearchOut",
+        "description": "Places found, and who found them."
+      },
+      "MapStep": {
+        "properties": {
+          "maneuver": {
+            "type": "string",
+            "title": "Maneuver",
+            "description": "`type-modifier` in OSRM wording: `depart`, `turn-left`, `turn-slight right`, `turn-sharp left`, `turn-uturn`, `fork-left`, `on ramp-right`, `merge-straight`, `roundabout-right`, `continue-straight`, `new name-straight`, `arrive`, `arrive-left`, `arrive-right`.",
+            "examples": [
+              "turn-right"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Road taken after the manoeuvre (empty when unnamed).",
+            "default": "",
+            "examples": [
+              "Bd de la République"
+            ]
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref",
+            "description": "Road number when the road is known by it.",
+            "examples": [
+              "N3"
+            ]
+          },
+          "distance": {
+            "type": "integer",
+            "title": "Distance",
+            "description": "Length of the stretch after the manoeuvre, metres.",
+            "examples": [
+              958
+            ]
+          },
+          "bearing": {
+            "type": "number",
+            "title": "Bearing",
+            "description": "Heading right after the manoeuvre, degrees (0 = north).",
+            "examples": [
+              92.5
+            ]
+          },
+          "location": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Location",
+            "description": "Where the manoeuvre happens: `[lon, lat]`.",
+            "examples": [
+              [
+                9.7041,
+                4.0533
+              ]
+            ]
+          },
+          "exit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit",
+            "description": "Roundabouts: number of the exit to take (1 = first).",
+            "examples": [
+              2
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "maneuver",
+          "distance",
+          "bearing",
+          "location"
+        ],
+        "title": "MapStep",
+        "description": "A manoeuvre, then the stretch that follows it."
+      },
+      "MapsTestOut": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "examples": [
+              "Google answers for the map and 5 of 5 other services."
+            ]
+          },
+          "services": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ServiceCheck"
+            },
+            "type": "object",
+            "title": "Services",
+            "description": "One entry per service: `tiles` (Map Tiles API — the map itself), `traffic`, `satellite` and `terrain` (same API), `search` (Places API (New)), `names` (Geocoding API), `routes` (Routes API). An account on the Google map uses those that answer; the OpenStreetMap services stand in for the others."
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "services"
+        ],
+        "title": "MapsTestOut",
+        "description": "What the saved Google key can do."
       },
       "MeOut": {
         "properties": {
@@ -53209,27 +54819,66 @@
             ]
           },
           "lat": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Lat",
-            "description": "WGS84 latitude (degrees).",
+            "description": "WGS84 latitude (degrees). Null for a place found by Google (`place_id` set): its position is given by `GET /routes/geocode/place` (console) or `GET /maps/place` (mobile app) once it is chosen.",
             "examples": [
               4.0601
             ]
           },
           "lon": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Lon",
-            "description": "WGS84 longitude (degrees).",
+            "description": "WGS84 longitude (degrees). Null like `lat`.",
             "examples": [
               9.7414
+            ]
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id",
+            "description": "Google place identifier, when Google answered the search."
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M",
+            "description": "Distance from the position given to the search, metres — for the places that have no position yet.",
+            "examples": [
+              1250
             ]
           }
         },
         "type": "object",
         "required": [
-          "label",
-          "lat",
-          "lon"
+          "label"
         ],
         "title": "PlaceOut",
         "description": "A place found by the geocoder."
@@ -57814,6 +59463,35 @@
           "to"
         ],
         "title": "SegmentIn"
+      },
+      "ServiceCheck": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "The service answered with the saved key."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why not: `not_enabled` (the API is not enabled on the key's Cloud project, or the key is restricted), `quota`, `unreachable`, `bad_answer`.",
+            "examples": [
+              null
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "ServiceCheck"
       },
       "SftpConnectOut": {
         "properties": {
@@ -65125,11 +66803,11 @@
     },
     {
       "name": "Map configuration",
-      "description": "**Module 3** — base-map tiles the caller should display (OpenStreetMap or Google Map Tiles, per user preference — RRAP-01-012 / RRAP-03-001)."
+      "description": "**Module 3** — the map of the caller's account: base tiles (OpenStreetMap or Google Map Tiles — RRAP-01-012 / RRAP-03-001) and, under `/maps`, the services the mobile app asks of it: place search, place names and driving routes. An account on the Google map (set by an administrator in Users, or the platform default) also gets the live traffic layer, the satellite view, Google Places, Geocoding and Routes with traffic; the other accounts, and any request Google cannot answer, are served by OpenStreetMap, Photon, Nominatim and OSRM."
     },
     {
       "name": "Routes & geocoding",
-      "description": "**Module 3** — route-search helpers: predefined road sections (tronçons), OSRM driving route preview and Nominatim geocoding proxied by the server (cache, ≤ 1 upstream request/s)."
+      "description": "**Module 3** — route-search helpers of the console: predefined road sections (tronçons), OSRM driving route preview, and place search / place names proxied by the server (Google for an account on the Google map, otherwise Photon and Nominatim: cache, ≤ 1 upstream request/s)."
     },
     {
       "name": "Detections",

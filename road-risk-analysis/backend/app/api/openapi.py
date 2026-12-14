@@ -102,11 +102,16 @@ def _tags() -> list[dict[str, Any]]:
             "The clear key is returned once, at creation or rotation; only its prefix is stored in clear.")},
         {"name": TAG_STATS, "description": "**Module 2** — operational dashboard KPIs, time series and counters."},
         {"name": TAG_MAP, "description": (
-            "**Module 3** — base-map tiles the caller should display (OpenStreetMap or Google Map Tiles, "
-            "per user preference — RRAP-01-012 / RRAP-03-001).")},
+            "**Module 3** — the map of the caller's account: base tiles (OpenStreetMap or Google Map Tiles — "
+            "RRAP-01-012 / RRAP-03-001) and, under `/maps`, the services the mobile app asks of it: place "
+            "search, place names and driving routes. An account on the Google map (set by an administrator "
+            "in Users, or the platform default) also gets the live traffic layer, the satellite view, Google "
+            "Places, Geocoding and Routes with traffic; the other accounts, and any request Google cannot "
+            "answer, are served by OpenStreetMap, Photon, Nominatim and OSRM.")},
         {"name": TAG_ROUTES, "description": (
-            "**Module 3** — route-search helpers: predefined road sections (tronçons), OSRM driving route "
-            "preview and Nominatim geocoding proxied by the server (cache, ≤ 1 upstream request/s).")},
+            "**Module 3** — route-search helpers of the console: predefined road sections (tronçons), OSRM "
+            "driving route preview, and place search / place names proxied by the server (Google for an "
+            "account on the Google map, otherwise Photon and Nominatim: cache, ≤ 1 upstream request/s).")},
         {"name": TAG_DETECTIONS, "description": (
             "**Modules 5 & 6** — AI detections (potholes, traffic signs, speed bumps …) with their evidence, "
             "the human validation workflow and the spatial queries used by the mobile app.\n\n"

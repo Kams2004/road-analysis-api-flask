@@ -14,7 +14,7 @@ from app.modules.m03_maps.routes import map_config as m
 
 @pytest.fixture(autouse=True)
 def google_answers(monkeypatch):
-    async def session(cfg, force=False):
+    async def session(cfg, force=False, **kw):
         return "sess"
     monkeypatch.setattr(map_tiles, "google_session", session)
 

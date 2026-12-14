@@ -97,13 +97,32 @@ async def test_smtp(body: TestEmailIn, request: Request, db: AsyncSession = Depe
     return {"message": f"Test e-mail sent to {body.to}."}
 
 
-@router.post("/maps/test", response_model=MessageOut, summary="Test the Google Maps key",
+class ServiceCheck(BaseModel):
+    ok: bool = Field(..., description="The service answered with the saved key.")
+    reason: str | None = Field(None, description=(
+        "Why not: `not_enabled` (the API is not enabled on the key's Cloud project, or the key is "
+        "restricted), `quota`, `unreachable`, `bad_answer`."), examples=[None])
+
+
+class MapsTestOut(BaseModel):
+    """What the saved Google key can do."""
+    message: str = Field(..., examples=["Google answers for the map and 5 of 5 other services."])
+    services: dict[str, ServiceCheck] = Field(..., description=(
+        "One entry per service: `tiles` (Map Tiles API — the map itself), `traffic`, `satellite` and `terrain` (same "
+        "API), `search` (Places API (New)), `names` (Geocoding API), `routes` (Routes API). An account on "
+        "the Google map uses those that answer; the OpenStreetMap services stand in for the others."))
+
+
+@router.post("/maps/test", response_model=MapsTestOut, summary="Test the Google Maps key",
              responses=errors(err(400, "google_not_configured", "Enter a Google Maps Platform API key first."),
                               err(502, "google_failed", "Map Tiles API rejected the key (403).")))
 async def test_google_maps(db: AsyncSession = Depends(get_db),
                            _: Principal = Depends(require("settings", "edit"))):
-    """Opens a Google Map Tiles session with the saved key (the Map Tiles API must be enabled on the
-    Cloud project)."""
+    """Tries the saved key on every Google service an account on the Google map uses: the map tiles
+    (Map Tiles API — also the traffic layer, the satellite view and the relief view), the place search (Places API
+    (New)), the place names (Geocoding API) and the routes with traffic (Routes API). Each is an API
+    to enable on the key's Cloud project. `502` when the map itself cannot be opened; otherwise the
+    list says which services answer — the others are served by OpenStreetMap."""
     cfg: MapSettings = await get_section(db, "maps")  # type: ignore[assignment]
     if not cfg.google_api_key:
         raise api_error(400, "google_not_configured", "Enter a Google Maps Platform API key first.")
@@ -111,4 +130,8 @@ async def test_google_maps(db: AsyncSession = Depends(get_db),
         await map_tiles.google_session(cfg, force=True)
     except map_tiles.GoogleTilesError as exc:
         raise api_error(502, "google_failed", str(exc))
-    return {"message": "Google Map Tiles API key works."}
+    services = await map_tiles.check_services(cfg)
+    others = [k for k in services if k != "tiles"]
+    working = sum(1 for k in others if services[k]["ok"])
+    return {"message": f"Google answers for the map and {working} of {len(others)} other services.",
+            "services": services}

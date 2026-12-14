@@ -6,8 +6,13 @@ Community reporting):
   GET /routes/sections          predefined road sections (tronçons, settings
                                 section `routes`) + the route corridor width
   GET /routes/preview           OSRM driving route(s) between two points
-  GET /routes/geocode/search    place autocomplete (Nominatim, Cameroon-biased)
+  GET /routes/geocode/search    place autocomplete (Cameroon-biased)
+  GET /routes/geocode/place     position of a place found by the search (Google map)
   GET /routes/geocode/reverse   place name of a position ("Ndoghem, Douala")
+
+Who answers depends on the caller's account (search_places, name_of_position
+— also behind /maps of the mobile app): on the Google map, Google Places and
+Geocoding; otherwise, and whenever Google does not answer, Photon / Nominatim.
 
 Readable with the View right of any of those pages, so they work without the
 settings permission. Geocoding goes through the server (proper User-Agent,
@@ -32,7 +37,9 @@ from app.api.openapi import err, errors
 from app.modules.m08_historical.routes.historical import _ROUTE_PREVIEW_ERRORS, RoutePreviewOut, route_preview
 from app.core.config import settings
 from app.core.db.session import get_db
-from app.core.settings_service import MobileSettings, RouteSection, RoutesSettings, get_cached
+from app.core.settings_service import MapSettings, MobileSettings, RouteSection, RoutesSettings, get_cached
+from app.modules.m03_maps import geocoding, google_maps
+from app.modules.m03_maps.map_tiles import wants_google
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -116,8 +123,15 @@ class PlaceOut(BaseModel):
                        examples=["Ndogbong"])
     secondary: str = Field("", description="Context line (district, city, region).",  # e.g. "Douala, Littoral"
                            examples=["Douala, Littoral"])
-    lat: float = Field(..., description="WGS84 latitude (degrees).", examples=[4.0601])
-    lon: float = Field(..., description="WGS84 longitude (degrees).", examples=[9.7414])
+    lat: Optional[float] = Field(None, description=(
+        "WGS84 latitude (degrees). Null for a place found by Google (`place_id` set): its position is "
+        "given by `GET /routes/geocode/place` (console) or `GET /maps/place` (mobile app) once it is chosen."),
+        examples=[4.0601])
+    lon: Optional[float] = Field(None, description="WGS84 longitude (degrees). Null like `lat`.", examples=[9.7414])
+    place_id: Optional[str] = Field(None, description="Google place identifier, when Google answered the search.")
+    distance_m: Optional[int] = Field(None, description=(
+        "Distance from the position given to the search, metres — for the places that have no position yet."),
+        examples=[1250])
 
 
 def _first(addr: dict, *keys: str) -> Optional[str]:
@@ -241,10 +255,11 @@ def _viewbox_center(raw: Optional[str]) -> Optional[tuple[float, float]]:
     return (b + d) / 2, (a + c) / 2
 
 
-async def _photon_search(q: str, lang: str, limit: int, viewbox: Optional[str]) -> list[PlaceOut]:
+async def _photon_search(q: str, lang: str, limit: int, viewbox: Optional[str],
+                         near: Optional[tuple[float, float]] = None) -> list[PlaceOut]:
     params = {"q": q, "limit": str(max(limit, 10)), "bbox": _CAMEROON_BBOX,
               "lang": lang[:2] if lang[:2] in ("fr", "en", "de") else "default"}
-    center = _viewbox_center(viewbox)
+    center = near or _viewbox_center(viewbox)
     if center:
         params.update({"lat": f"{center[0]:.4f}", "lon": f"{center[1]:.4f}", "location_bias_scale": "0.2"})
     key = ("photon", tuple(sorted(params.items())))
@@ -278,32 +293,17 @@ async def _photon_search(q: str, lang: str, limit: int, viewbox: Optional[str]) 
     return out[:limit]
 
 
-@router.get("/geocode/search", response_model=list[PlaceOut], summary="Search places (autocomplete)",
-            responses=errors(err(422, "invalid_viewbox", "viewbox must be 'lon1,lat1,lon2,lat2'."),
-                             _GEOCODE_FAILED))
-async def geocode_search(
-    q: str = Query(..., min_length=2, max_length=200, description="Text typed by the user (2–200 characters).",
-                   examples=["Ndogbong"]),
-    lang: str = Query("fr", max_length=10, description="Preferred language of the names (`Accept-Language`)."),
-    viewbox: Optional[str] = Query(None, description="lon1,lat1,lon2,lat2 — preferred area (current map view)"),
-    limit: int = Query(6, ge=1, le=10, description="Maximum number of places (1–10)."),
-    _: Principal = Depends(route_reader),
-):
-    """
-    Place autocomplete (OpenStreetMap data), restricted to Cameroon and biased towards `viewbox`
-    (default: the whole country). Photon first: it matches word prefixes and tolerates typos
-    (*Bafous*, *bafousaam* → Bafoussam); results are ranked towns first, then districts, roads last.
-    Nominatim is the fallback (whole words only). Proxied by the server and cached for 6 hours;
-    Nominatim calls are throttled to one request per second.
-    """
+async def _osm_search(q: str, lang: str, limit: int, viewbox: Optional[str],
+                      near: Optional[tuple[float, float]] = None) -> list[PlaceOut]:
+    """Photon first (prefixes, typos), Nominatim when it finds nothing or fails."""
     try:
-        found = await _photon_search(q.strip(), lang, limit, viewbox)
+        found = await _photon_search(q, lang, limit, viewbox, near)
         if found:
             return found
     except (httpx.HTTPError, ValueError) as exc:
         logger.info("Photon search failed (%s) — falling back to Nominatim", exc)
     data = await _nominatim("search", {
-        "q": q.strip(), "format": "jsonv2", "addressdetails": "1", "limit": str(limit),
+        "q": q, "format": "jsonv2", "addressdetails": "1", "limit": str(limit),
         "countrycodes": "cm", "viewbox": _viewbox(viewbox), "accept-language": lang,
     })
     out: list[PlaceOut] = []
@@ -315,26 +315,183 @@ async def geocode_search(
     return out
 
 
+def on_google(cfg: MapSettings, principal: Principal) -> bool:
+    """The caller is a signed-in account on the Google map (and a key is entered)."""
+    if principal.user is None:
+        return False
+    return wants_google(cfg, principal.user.map_provider.value)
+
+
+async def search_places(cfg: MapSettings, google: bool, q: str, *, lang: str = "fr", limit: int = 6,
+                        viewbox: Optional[str] = None, near: Optional[tuple[float, float]] = None,
+                        session: Optional[str] = None) -> tuple[str, list[PlaceOut]]:
+    """(who answered, places). Google for an account on the Google map — its places carry a
+    `place_id` and no position; OpenStreetMap otherwise, when Google does not answer, and when it
+    finds nothing (a village it does not know)."""
+    q = q.strip()
+    key = cfg.google_api_key
+    if google and google_maps.available(key, "search"):
+        try:
+            found = await google_maps.autocomplete(key, q, lang=lang, region=cfg.google_region,
+                                                   near=near or _viewbox_center(viewbox), session=session, limit=limit)
+            if found:
+                return "google", [PlaceOut(label=f["label"], secondary=f["secondary"], place_id=f["place_id"],
+                                           distance_m=f.get("distance_m") if near else None) for f in found]
+        except google_maps.GoogleUnavailable:
+            pass
+    return "osm", await _osm_search(q, lang, limit, viewbox, near)
+
+
+async def place_position(cfg: MapSettings, google: bool, place_id: str, *, lang: str = "fr",
+                         session: Optional[str] = None) -> PlaceOut:
+    """Position of a place found by Google (the last request of a search session)."""
+    if not google:
+        raise api_error(409, "google_map_only", "This place comes from the Google map, which this account does not use.")
+    if not google_maps.PLACE_ID_RE.match(place_id):
+        raise api_error(422, "invalid_place", "Unknown place.")
+    try:
+        found = await google_maps.place(cfg.google_api_key, place_id, lang=lang, session=session)
+    except google_maps.GoogleUnavailable as exc:
+        if exc.reason == "bad_answer":
+            raise api_error(404, "place_not_found", "This place was not found.")
+        raise api_error(502, "geocoding_failed", "The place search service is unavailable.")
+    return PlaceOut(**found)
+
+
+_NAME_COMPLETION_S = 2.5        # how long OpenStreetMap may take to complete a Google name
+_NAME_TTL_S = 1800              # a name found with Google is kept half an hour per ~11 m square
+_names: "OrderedDict[tuple, tuple[float, dict]]" = OrderedDict()
+
+
+def clear_names() -> None:
+    _names.clear()
+
+
+async def name_of_position(cfg: MapSettings, google: bool, lat: float, lon: float, *, lang: str = "fr") -> dict:
+    """Place name of a position: `provider`, `label` ("Ndoghem, Douala"), `secondary` (region, country)
+    and the structured address of geocoding.parse_address.
+
+    On the Google map, Google answers; where it has no road name or no quarter (frequent in
+    Cameroon: unnamed roads, survey codes), OpenStreetMap completes those two if it knows them.
+    Google is billed per request: its answers are kept `_NAME_TTL_S` (an app asks again every few
+    metres while a form is open)."""
+    spot = (round(lat, 4), round(lon, 4), lang[:2], cfg.google_api_key[-6:]) if google else None
+    hit = _names.get(spot) if spot else None
+    if hit and time.monotonic() - hit[0] < _NAME_TTL_S:
+        _names.move_to_end(spot)
+        return {**hit[1], "address": dict(hit[1]["address"])}
+    name = await _name_of_position(cfg, google, lat, lon, lang)
+    if spot and name["provider"] == "google":
+        _names[spot] = (time.monotonic(), name)
+        if len(_names) > _CACHE_MAX:
+            _names.popitem(last=False)
+    return {**name, "address": dict(name["address"])}
+
+
+async def _name_of_position(cfg: MapSettings, google: bool, lat: float, lon: float, lang: str) -> dict:
+    key = cfg.google_api_key
+    nominatim = {"lat": f"{lat:.5f}", "lon": f"{lon:.5f}", "format": "jsonv2", "zoom": "16",
+                 "addressdetails": "1", "accept-language": lang}
+    addr: dict = {}
+    display_name = None
+    provider = "osm"
+    if google and google_maps.available(key, "names"):
+        try:
+            addr = await google_maps.reverse(key, lat, lon, lang=lang)
+            provider = "google" if addr else "osm"
+        except google_maps.GoogleUnavailable:
+            addr = {}
+    if provider == "google" and not (addr.get("road") and addr.get("neighbourhood")):
+        try:
+            data = await asyncio.wait_for(_nominatim("reverse", nominatim), _NAME_COMPLETION_S)
+            osm = data.get("address") or {} if isinstance(data, dict) else {}
+            addr.setdefault("road", _first(osm, "road", "pedestrian"))
+            addr.setdefault("neighbourhood", _first(osm, "quarter", "neighbourhood", "suburb", "hamlet"))
+            addr = {k: v for k, v in addr.items() if v}
+        except Exception:  # noqa: BLE001 — the Google name stands without the completion
+            pass
+    elif provider == "osm":
+        data = await _nominatim("reverse", nominatim)
+        if isinstance(data, dict) and not data.get("error"):
+            addr = data.get("address") or {}
+            display_name = data.get("display_name")
+    label = _short_name({"address": addr, "display_name": display_name}) if addr else ""
+    return {
+        "provider": provider,
+        "label": label or f"{lat:.5f}, {lon:.5f}",
+        "secondary": ", ".join(p for p in (_first(addr, "state", "region"), addr.get("country")) if p),
+        "address": geocoding.parse_address(addr, display_name) if addr else geocoding.empty_address(),
+    }
+
+
+@router.get("/geocode/search", response_model=list[PlaceOut], summary="Search places (autocomplete)",
+            responses=errors(err(422, "invalid_viewbox", "viewbox must be 'lon1,lat1,lon2,lat2'."),
+                             _GEOCODE_FAILED))
+async def geocode_search(
+    q: str = Query(..., min_length=2, max_length=200, description="Text typed by the user (2–200 characters).",
+                   examples=["Ndogbong"]),
+    lang: str = Query("fr", max_length=10, description="Preferred language of the names (`Accept-Language`)."),
+    viewbox: Optional[str] = Query(None, description="lon1,lat1,lon2,lat2 — preferred area (current map view)"),
+    limit: int = Query(6, ge=1, le=10, description="Maximum number of places (1–10)."),
+    session: Optional[str] = Query(None, max_length=36, description=(
+        "Google map: an identifier of the typing session, made up by the client (8–36 letters, digits, "
+        "`-`, `_`) and repeated on `GET /routes/geocode/place` — Google then bills one search, not one "
+        "request per keystroke.")),
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(route_reader),
+):
+    """
+    Place autocomplete, restricted to Cameroon and biased towards `viewbox` (default: the whole
+    country).
+
+    **Account on the Google map**: Google Places. Each place then carries a `place_id` and no
+    position: ask `GET /routes/geocode/place` for the one the user chooses.
+
+    **Otherwise** (and when Google does not answer or finds nothing): OpenStreetMap data. Photon
+    first: it matches word prefixes and tolerates typos (*Bafous*, *bafousaam* → Bafoussam); results
+    are ranked towns first, then districts, roads last. Nominatim is the fallback (whole words
+    only). Proxied by the server and cached for 6 hours; Nominatim calls are throttled to one
+    request per second.
+    """
+    cfg: MapSettings = await get_cached(db, "maps")  # type: ignore[assignment]
+    if viewbox:
+        _viewbox(viewbox)
+    _, found = await search_places(cfg, on_google(cfg, principal), q, lang=lang, limit=limit,
+                                   viewbox=viewbox, session=session)
+    return found
+
+
+@router.get("/geocode/place", response_model=PlaceOut, summary="Get the position of a place found by Google",
+            responses=errors(err(404, "place_not_found", "This place was not found."),
+                             err(409, "google_map_only", "This place comes from the Google map, which this account does not use."),
+                             err(422, "invalid_place", "Unknown place."), _GEOCODE_FAILED))
+async def geocode_place(
+    id: str = Query(..., max_length=300, description="`place_id` of a place returned by the search."),
+    lang: str = Query("fr", max_length=10, description="Preferred language of the names."),
+    session: Optional[str] = Query(None, max_length=36, description="The `session` given to the search."),
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(route_reader),
+):
+    """Position (and name) of a place the search returned without one — the places of the Google map."""
+    cfg: MapSettings = await get_cached(db, "maps")  # type: ignore[assignment]
+    return await place_position(cfg, on_google(cfg, principal), id, lang=lang, session=session)
+
+
 @router.get("/geocode/reverse", response_model=PlaceOut, summary="Get the place name of a position",
             responses=errors(_GEOCODE_FAILED))
 async def geocode_reverse(
     lat: float = Query(..., ge=-90, le=90, description="WGS84 latitude (degrees).", examples=[4.0601]),
     lon: float = Query(..., ge=-180, le=180, description="WGS84 longitude (degrees).", examples=[9.7414]),
     lang: str = Query("fr", max_length=10, description="Preferred language of the names (`Accept-Language`)."),
-    _: Principal = Depends(route_reader),
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(route_reader),
 ):
     """
-    Short place name of a position (e.g. *Ndoghem, Douala*) through Nominatim, with the region and
-    country as `secondary`. When nothing is found, `label` is the formatted coordinates. Cached and
-    throttled like the search.
+    Short place name of a position (e.g. *Ndoghem, Douala*), with the region and country as
+    `secondary`: Google Geocoding for an account on the Google map (completed by OpenStreetMap where
+    Google has no road name or quarter), Nominatim otherwise. When nothing is found, `label` is the
+    formatted coordinates. Cached and throttled like the search.
     """
-    data = await _nominatim("reverse", {
-        "lat": f"{lat:.5f}", "lon": f"{lon:.5f}", "format": "jsonv2", "zoom": "16",
-        "addressdetails": "1", "accept-language": lang,
-    })
-    if not isinstance(data, dict) or data.get("error"):
-        return PlaceOut(label=f"{lat:.5f}, {lon:.5f}", lat=lat, lon=lon)
-    addr = data.get("address") or {}
-    return PlaceOut(label=_short_name(data) or f"{lat:.5f}, {lon:.5f}",
-                    secondary=", ".join(p for p in (_first(addr, "state", "region"), addr.get("country")) if p),
-                    lat=lat, lon=lon)
+    cfg: MapSettings = await get_cached(db, "maps")  # type: ignore[assignment]
+    name = await name_of_position(cfg, on_google(cfg, principal), lat, lon, lang=lang)
+    return PlaceOut(label=name["label"], secondary=name["secondary"], lat=lat, lon=lon)

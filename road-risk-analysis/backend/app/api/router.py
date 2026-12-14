@@ -12,7 +12,7 @@ from app.api import health
 from app.modules.m01_security.routes import auth, users, roles
 from app.modules.m02_dashboard.routes import stats
 from app.modules.m03_maps.routes import map_config
-from app.modules.m03_maps.routes import route_sections
+from app.modules.m03_maps.routes import map_services, route_sections
 from app.modules.m05_ai_detection.routes import ai_models
 from app.modules.m06_hazards.routes import detections, datasets, rejection_reasons, cluster_config
 from app.modules.m06_hazards.routes import hazards, cluster_areas, clustering
@@ -74,6 +74,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(api_clients.router, prefix="/api-clients", tags=[doc.TAG_API_CLIENTS])
     app.include_router(audit_logs.router, prefix="/audit-logs", tags=[doc.TAG_AUDIT])
     app.include_router(map_config.router, prefix="/map-config", tags=[doc.TAG_MAP])
+    app.include_router(map_services.router, prefix="/maps", tags=[doc.TAG_MAP])
     app.include_router(mobile_config.router, prefix="/mobile-config", tags=[doc.TAG_MOBILE],
                        dependencies=[client_route_guard({("GET", "/mobile-config/")})])
 
