@@ -20,6 +20,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
+redact.quiet_request_logs()
 
 
 STARTUP_LOCK_ID = 7_412_309_001     # pg advisory lock: one API process at a time runs the start-up work

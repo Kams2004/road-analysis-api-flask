@@ -77,3 +77,28 @@ def test_system_role_grants_everything():
     perms = effective_permissions(SimpleNamespace(roles=[admin]))
     assert perms["users"] == {"view", "add", "edit", "delete"}
     assert perms["road_risk"] == {"view", "add", "edit", "delete"}
+
+
+def test_an_outgoing_request_leaves_its_address_out_of_the_log(caplog):
+    """httpx writes each request at INFO with its address — which carries the key of the services
+    that take it as a parameter, and the position asked about."""
+    import asyncio
+    import logging
+
+    import httpx
+
+    from app.core import redact
+
+    async def ask():
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "OK"}))
+        async with httpx.AsyncClient(transport=transport) as client:
+            await client.get("https://maps.example/geocode/json", params={"latlng": "4.05,9.7", "key": "not-a-real-key"})
+
+    logging.getLogger("httpx").setLevel(logging.NOTSET)
+    with caplog.at_level(logging.INFO):
+        asyncio.run(ask())
+        assert "not-a-real-key" in caplog.text        # what the log held before
+        caplog.clear()
+        redact.quiet_request_logs()
+        asyncio.run(ask())
+    assert "not-a-real-key" not in caplog.text and "latlng" not in caplog.text

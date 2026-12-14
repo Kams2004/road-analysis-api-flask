@@ -5,6 +5,7 @@ keeps response bodies. `validation_errors` drops those values.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -36,3 +37,11 @@ def validation_errors(errors: list[dict]) -> list[dict]:
             e["input"] = scrub(e["input"])
         out.append(e)
     return out
+
+
+def quiet_request_logs() -> None:
+    """Outgoing requests stay out of the log: httpx writes each one at INFO with its full address,
+    and that address carries the API key of the services that take it as a parameter (Google
+    Geocoding, Map Tiles) and, for a place name, the position of a unit. Its warnings are kept."""
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)

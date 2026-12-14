@@ -2,9 +2,11 @@ import asyncio
 import logging
 from celery import Celery
 from celery.signals import worker_process_init
+from app.core import redact
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+redact.quiet_request_logs()      # the worker fetches map tiles and place names too
 
 celery_app = Celery(
     "road_analysis",
