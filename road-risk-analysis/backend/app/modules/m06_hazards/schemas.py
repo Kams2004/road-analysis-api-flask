@@ -143,6 +143,14 @@ class DetectionOut(BaseModel):
     rejection_source:  Optional[str]   = Field(None, description="`human` or `auto`.")
     rejection_label:   Optional[str]   = Field(None, description="Label of the rejection reason.")
     hazard_id:         Optional[str]   = Field(None, description="Hazard it belongs to (accepted detections).")
+    affected_bearing:  Optional[float] = Field(None, description="Direction of travel (degrees from north) of the "
+                                               "traffic whose lane holds the hazard; null = every direction "
+                                               "(lane not known, or a hazard across the whole road). A driver "
+                                               "whose route runs the opposite way is not asked to slow down.",
+                                               examples=[212.5])
+    road_divided:      Optional[bool]  = Field(None, description="At the hazard the opposite direction runs on a "
+                                               "separate carriageway (or the road is one-way); false = no "
+                                               "divider; null = not known.")
     alert_priority:    Optional[str]   = Field(None, description="Mobile queries only (`/detections/nearby`, "
                                                                  "`/detections/along-route`): alert priority of "
                                                                  "this hazard type/subtype (`low`, `normal`, "

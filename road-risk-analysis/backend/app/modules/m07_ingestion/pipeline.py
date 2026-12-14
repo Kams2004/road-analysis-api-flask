@@ -142,7 +142,9 @@ from app.modules.m07_ingestion.models.job import Job, JobStatus
 from app.modules.m06_hazards.models.detection import Detection, ReviewStatus
 from app.modules.m07_ingestion.models.job_track_point import JobTrackPoint
 from app.modules.m05_ai_detection import ai_validation, cabin_mask, camera_view, gps_path, model_registry, static_check
-from app.modules.m06_hazards import detection_workflow as wf, hazard_service, object_position, observations, training_data
+from app.modules.m06_hazards import (
+    detection_workflow as wf, hazard_service, object_position, observations, training_data, travel_side,
+)
 from app.modules.m07_ingestion import job_service
 from app.modules.m06_hazards.clustering.zones import haversine_m
 from app.modules.m05_ai_detection.sign_taxonomy import TRAFFIC_LIGHT, UNKNOWN_SIGN, is_negative
@@ -768,11 +770,15 @@ async def _store_detection(db, ctx: _JobContext, det_id: str, model_key: str, de
         h, w = frame.shape[:2]
         aid = ai_details or {}
         vclass = aid.get("vehicle_class")
-        object_position.apply(det, object_position.estimate(
+        est = object_position.estimate(
             det_type, (x1, y1, x2, y2), w, h, osd.latitude, osd.longitude, ctx.heading_at(frame_num),
             pv.camera(ctx.pv, osd.vehicle_id, getattr(osd, "layout", None), ctx.horizon.fit()),
             vehicle_height_m=ctx.pv.class_heights_m.get(vclass) if vclass else None,
-            target=aid.get("target_position")))
+            target=aid.get("target_position"))
+        object_position.apply(det, est)
+        # Which direction of traffic it concerns (travel_side): the mobile app does not ask a driver
+        # to slow down for a hazard lying in the other direction's lane.
+        await travel_side.fill(det, est.heading_deg, est.lateral_m)
     if action != "create":
         det.reviewed_by, det.reviewed_at = "system", datetime.utcnow()
     if rejection_code:

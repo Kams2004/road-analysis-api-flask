@@ -39206,6 +39206,18 @@
             "title": "Cabin Mask Min Overlap",
             "default": 0.5
           },
+          "skip_inside_view": {
+            "type": "boolean",
+            "title": "Skip Inside View",
+            "default": true
+          },
+          "inside_view_min_share": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.1,
+            "title": "Inside View Min Share",
+            "default": 0.35
+          },
           "ignore_boxes_on_vehicles": {
             "type": "boolean",
             "title": "Ignore Boxes On Vehicles",
@@ -44190,6 +44202,33 @@
             "title": "Hazard Id",
             "description": "Hazard it belongs to (accepted detections)."
           },
+          "affected_bearing": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected Bearing",
+            "description": "Direction of travel (degrees from north) of the traffic whose lane holds the hazard; null = every direction (lane not known, or a hazard across the whole road). A driver whose route runs the opposite way is not asked to slow down.",
+            "examples": [
+              212.5
+            ]
+          },
+          "road_divided": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Road Divided",
+            "description": "At the hazard the opposite direction runs on a separate carriageway (or the road is one-way); false = no divider; null = not known."
+          },
           "alert_priority": {
             "anyOf": [
               {
@@ -45178,6 +45217,33 @@
             ],
             "title": "Hazard Id",
             "description": "Hazard it belongs to (accepted detections)."
+          },
+          "affected_bearing": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected Bearing",
+            "description": "Direction of travel (degrees from north) of the traffic whose lane holds the hazard; null = every direction (lane not known, or a hazard across the whole road). A driver whose route runs the opposite way is not asked to slow down.",
+            "examples": [
+              212.5
+            ]
+          },
+          "road_divided": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Road Divided",
+            "description": "At the hazard the opposite direction runs on a separate carriageway (or the road is one-way); false = no divider; null = not known."
           },
           "alert_priority": {
             "anyOf": [
@@ -54382,6 +54448,33 @@
             ],
             "title": "Hazard Id",
             "description": "Hazard it belongs to (accepted detections)."
+          },
+          "affected_bearing": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected Bearing",
+            "description": "Direction of travel (degrees from north) of the traffic whose lane holds the hazard; null = every direction (lane not known, or a hazard across the whole road). A driver whose route runs the opposite way is not asked to slow down.",
+            "examples": [
+              212.5
+            ]
+          },
+          "road_divided": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Road Divided",
+            "description": "At the hazard the opposite direction runs on a separate carriageway (or the road is one-way); false = no divider; null = not known."
           },
           "alert_priority": {
             "anyOf": [

@@ -71,6 +71,12 @@ class Detection(Base):
     object_latitude:  Mapped[float | None] = mapped_column(Float, nullable=True)
     object_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     object_position_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Which direction of traffic the hazard concerns (app.modules.m06_hazards.travel_side): course of the
+    # recording vehicle at the frame, metres the object lies right (+) / left (−) of the camera axis, and
+    # whether the opposite direction runs on a separate carriageway there (NULL: not known / not asked).
+    travel_heading:   Mapped[float | None] = mapped_column(Float, nullable=True)
+    lateral_offset_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    road_divided:     Mapped[bool | None]  = mapped_column(Boolean, nullable=True)
 
     # Other OSD fields
     speed_kmh:     Mapped[float | None]    = mapped_column(Float, nullable=True)
@@ -152,3 +158,10 @@ class Detection(Base):
         String, ForeignKey("hazards.id", ondelete="SET NULL"), nullable=True, index=True)
 
     created_at:   Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    @property
+    def affected_bearing(self) -> float | None:
+        """Direction of travel (degrees) of the traffic whose lane holds the hazard; None = every
+        direction (app.modules.m06_hazards.travel_side)."""
+        from app.modules.m06_hazards import travel_side
+        return travel_side.of_detection(self)

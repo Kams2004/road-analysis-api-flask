@@ -313,6 +313,15 @@ OBJECT_POSITION_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_detections_type_recorded_at ON detections (type, recorded_at)",
 ]
 
+# ── Direction of traffic a hazard concerns (migrations/add_travel_side.sql,
+# app.modules.m06_hazards.travel_side) — course of the recording vehicle, lateral offset of the
+# object, divided-road flag.
+TRAVEL_SIDE_STATEMENTS = [
+    "ALTER TABLE detections ADD COLUMN IF NOT EXISTS travel_heading DOUBLE PRECISION",
+    "ALTER TABLE detections ADD COLUMN IF NOT EXISTS lateral_offset_m DOUBLE PRECISION",
+    "ALTER TABLE detections ADD COLUMN IF NOT EXISTS road_divided BOOLEAN",
+]
+
 # ── Collision prevention context (migrations/add_collision_context.sql,
 # docs/COLLISION-PREVENTION.md) — the feedback table itself is created by create_all.
 # (The plate / driver id columns it once added are erased and dropped: ANONYMISE_* below.)
@@ -431,7 +440,7 @@ async def run(engine: AsyncEngine) -> None:
                      + HAZARD_LIFECYCLE_COLUMNS + HAZARD_LIFECYCLE_BACKFILL + PARKED_VEHICLE_COLUMNS
                      + ADDRESS_COLUMNS + CLUSTER_ZONE_COLUMNS + CLOUD_IMPORT_COLUMNS
                      + TRAINING_DATA_COLUMNS + SFTP_COLUMNS + EVENT_FEED_COLUMNS + REJECTION_KIND_COLUMNS
-                     + HAZARD_CLUSTER_STATEMENTS + OBJECT_POSITION_STATEMENTS
+                     + HAZARD_CLUSTER_STATEMENTS + OBJECT_POSITION_STATEMENTS + TRAVEL_SIDE_STATEMENTS
                      + DRIVER_BEHAVIOUR_STATEMENTS + SCALE_INDEX_STATEMENTS + COLLISION_CONTEXT_STATEMENTS
                      + ARR_COLUMNS):
             m = _ADD_COLUMN.match(stmt)

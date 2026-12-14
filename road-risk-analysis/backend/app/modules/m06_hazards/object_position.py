@@ -64,6 +64,7 @@ class Estimate:
     source: Optional[str]          # estimated | vehicle | None (no vehicle position)
     range_m: Optional[float] = None
     heading_deg: Optional[float] = None
+    lateral_m: Optional[float] = None     # object right (+) / left (−) of the camera axis (travel_side)
 
 
 def heading_from_fixes(fixes: Sequence[tuple[float, Optional[float], Optional[float]]], t: Optional[float],
@@ -108,7 +109,12 @@ def estimate(det_type: str, box: Optional[Sequence[float]], frame_w: Optional[in
     if lat is None or lon is None:
         return Estimate(None, None, None)
     if target and target.get("latitude") is not None and target.get("longitude") is not None:
-        return Estimate(float(target["latitude"]), float(target["longitude"]), ESTIMATED, None, heading_deg)
+        tlat, tlon = float(target["latitude"]), float(target["longitude"])
+        side = None
+        if heading_deg is not None:
+            from app.modules.m06_hazards import travel_side
+            side = round(travel_side.lateral_of(lat, lon, tlat, tlon, heading_deg), 2)
+        return Estimate(tlat, tlon, ESTIMATED, None, heading_deg, side)
     fallback = Estimate(None, None, VEHICLE, None, heading_deg)
     if heading_deg is None or box is None or any(v is None for v in box) or not frame_w or not frame_h:
         return fallback
@@ -120,7 +126,7 @@ def estimate(det_type: str, box: Optional[Sequence[float]], frame_w: Optional[in
     lateral = pv_geo.lateral_offset(cx, r, pv_geo.display_aspect(frame_w, frame_h, cam), cam)
     lateral = min(max(lateral, -MAX_LATERAL_M), MAX_LATERAL_M)
     plat, plon = pv_geo.world_position(lat, lon, heading_deg, r, lateral)
-    return Estimate(plat, plon, ESTIMATED, round(r, 1), heading_deg)
+    return Estimate(plat, plon, ESTIMATED, round(r, 1), heading_deg, round(lateral, 2))
 
 
 def for_detection(det: Any, fixes: Sequence[tuple[float, Optional[float], Optional[float]]],
@@ -165,6 +171,8 @@ def on_location_fix(det: Any, old_lat: Optional[float], old_lon: Optional[float]
         return
     det.object_latitude = det.object_longitude = None
     det.object_position_source = VEHICLE if det.latitude is not None else None
+    if hasattr(det, "lateral_offset_m"):          # the object's side is no longer known from the image
+        det.lateral_offset_m = None
 
 
 # ── back-fill of existing detections ─────────────────────────────────────────
