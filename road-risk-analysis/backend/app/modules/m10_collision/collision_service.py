@@ -23,6 +23,11 @@ Bounded work per ping
                vehicle's pipeline reuses it while neither vehicle has sent a newer fix.
                A short NX lock (`collision:pair_lock:{a}:{b}`) lets the second pipeline
                wait briefly for the first instead of computing the same pair in parallel.
+  together     before a pair is rated, the last fixes of the two units (the lists the lane position
+               is read from, `trajectory:lane:{id}`) say whether they travel together
+               (collision/together.py); the answer is kept under `collision:together:{a}:{b}`
+               while it holds. Such a pair is not a conflict, and `/vehicles/nearby` marks the
+               other unit `travelling_with` (the app does not draw it as another vehicle).
   context      a physically-rated conflict (risk above NONE) gets the Context Risk Index
                at its conflict point (context_service.context_for_pair — Redis only) and
                detector.apply_context widens / boosts its level.
@@ -41,7 +46,7 @@ from app.core.config import settings
 from app.modules.m10_collision import (
     context_service, road_state_service, staleness_guard, trajectory_service, vehicle_service,
 )
-from app.modules.m10_collision.collision import detector, thresholds
+from app.modules.m10_collision.collision import detector, thresholds, together
 from app.modules.m10_collision.collision.models import ConflictRiskLevel, VehicleConflict, VehicleConflictReport
 from app.core.storage.redis_client import get_redis
 from app.modules.m03_maps.osrm import geo
@@ -80,6 +85,74 @@ def _pair_key(a: str, b: str) -> str:
 def _pair_lock_key(a: str, b: str) -> str:
     x, y = _pair_ids(a, b)
     return f"collision:pair_lock:{x}:{y}"
+
+
+def together_key(a: str, b: str) -> str:
+    x, y = _pair_ids(a, b)
+    return f"collision:together:{x}:{y}"
+
+
+async def _fixes(r, vehicle_id: str) -> List[together.Fix]:
+    out = []
+    for raw in await r.lrange(trajectory_service.lane_key(vehicle_id), 0, trajectory_service.LANE_SAMPLES - 1):
+        try:
+            d = json.loads(raw)
+            out.append(together.Fix(datetime.fromisoformat(d["ts"]), float(d["lat"]), float(d["lon"]),
+                                    float(d.get("v") or 0.0), d.get("brg")))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+async def travelling_together(own_id: str, own_live: dict, other_id: str, other_live: dict) -> Optional[float]:
+    """Seconds the two units have been travelling together, None when they do not (or the rule is
+    off). Reads the two units' last fixes and the pair's kept state, and keeps the new one."""
+    cfg = thresholds.current()
+    if cfg.together_gap_m <= 0:
+        return None
+    r = get_redis()
+    key = together_key(own_id, other_id)
+    a_id, b_id = _pair_ids(own_id, other_id)
+    state = None
+    raw = await r.get(key)
+    if raw:
+        try:
+            state = together.State.load(json.loads(raw))
+        except (ValueError, KeyError, TypeError):
+            state = None
+    by_id = {own_id: own_live, other_id: other_live}
+    exact = bool(own_live.get("ts_exact")) and bool(other_live.get("ts_exact"))
+    accuracy = sum((by_id[i].get("accuracy_m") or cfg.assumed_accuracy_m) for i in (a_id, b_id))
+    now = datetime.now(timezone.utc)
+    new = together.update(
+        state, together.observe(await _fixes(r, a_id), await _fixes(r, b_id)), now,
+        gap_m=cfg.together_gap_m,
+        slack_s=min(cfg.together_time_slack_s, together.EXACT_SLACK_S) if exact else cfg.together_time_slack_s,
+        min_s=cfg.together_min_s, hold_s=cfg.together_hold_s,
+        stationary_mps=cfg.stationary_speed_mps, accuracy_m=min(accuracy, 2.0 * cfg.lateral_max_accuracy_m),
+        speeds_measured=own_live.get("raw_speed_mps") is not None and other_live.get("raw_speed_mps") is not None,
+    )
+    if new is None:
+        if state is not None:
+            await r.delete(key)
+        return None
+    await r.set(key, json.dumps(new.dump()), ex=max(1, int(math.ceil(cfg.together_hold_s))))
+    return max(0.0, (now - new.since).total_seconds())
+
+
+async def companions(vehicle_id: str, other_ids: List[str]) -> set:
+    """Those of `other_ids` that travel together with `vehicle_id` right now (kept state only)."""
+    if not other_ids:
+        return set()
+    r = get_redis()
+    out = set()
+    for other in other_ids:
+        try:
+            if await r.get(together_key(vehicle_id, other)):
+                out.add(other)
+        except Exception:
+            break
+    return out
 
 
 # ── candidate selection (pure) ───────────────────────────────────────────────
@@ -274,7 +347,12 @@ async def _cached_pair(r, own_id: str, own: Trajectory, other_id: str, other: Tr
 
 async def _compute_pair(own_id: str, own: Trajectory, own_live: dict, other_id: str, other: Trajectory,
                         other_live: dict) -> Optional[VehicleConflict]:
-    conflict = detector.assess_conflict(own_id, own, other_id, other)
+    together_s = None
+    try:
+        together_s = await travelling_together(own_id, own_live, other_id, other_live)
+    except Exception:
+        logger.warning("[COLLISION] travelling-together check failed for %s/%s", own_id, other_id, exc_info=True)
+    conflict = detector.assess_conflict(own_id, own, other_id, other, together_s=together_s)
     if conflict is None:
         return None
     cfg = thresholds.current()
@@ -284,7 +362,34 @@ async def _compute_pair(own_id: str, own: Trajectory, own_live: dict, other_id: 
             conflict = detector.apply_context(conflict, result)
         except Exception:
             logger.exception("[COLLISION] context failed for %s/%s — physical level kept", own_id, other_id)
+    _trace(own, other, conflict)
     return conflict
+
+
+TRACE_WITHIN_M = 200.0
+
+
+def _trace(own: Trajectory, other: Trajectory, conflict: VehicleConflict) -> None:
+    """One line per pair assessment of two units near each other: what was seen and why the detector
+    answered what it did — a field test can be read again afterwards, silent cases included."""
+    try:
+        if own.raw_latitude is None or other.raw_latitude is None:
+            return
+        apart = geo.haversine_m(own.raw_latitude, own.raw_longitude, other.raw_latitude, other.raw_longitude)
+        if apart > TRACE_WITHIN_M:
+            return
+        num = lambda v, d=1: "n/a" if v is None else f"{v:.{d}f}"
+        logger.info(
+            "[PAIR] a=%s b=%s apart=%.0fm speeds=%.1f/%.1fm/s ages=%.1f/%.1fs encounter=%s road=%s cpa=%sm ttc=%ss "
+            "lateral=%sm decel=%s risk=%s rule=%s reason=%s",
+            conflict.vehicle_a_id[:8], conflict.vehicle_b_id[:8], apart, own.initial_speed_mps, other.initial_speed_mps,
+            own.telemetry_age_s, other.telemetry_age_s, conflict.encounter, conflict.road_relation,
+            num(conflict.distance_at_closest_approach_m), num(conflict.time_to_closest_approach_s),
+            num(conflict.lateral_separation_m), num(conflict.required_decel_mps2), conflict.risk_level.value,
+            conflict.level_rule, conflict.reason,
+        )
+    except Exception:
+        pass
 
 
 async def assess_pair(own_id: str, own: Trajectory, own_live: dict, other_id: str, other: Trajectory,

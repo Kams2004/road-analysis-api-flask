@@ -209,6 +209,8 @@ class Unit:
     noise_m: float = 0.0                      # standard deviation of the position error, each axis
     lag_s: float = 0.0                        # the fix is this old when the server gets it
     silent: Sequence[tuple] = ()              # (from, to) windows without any ping
+    frozen: Sequence[tuple] = ()              # (from, to) windows where the GPS gives nothing new: the last fix is sent again
+    send_age: bool = False                    # the app says how old its fix is (fix_age_s, apps from 1.1.5)
     send_speed: bool = True
     send_heading: bool = True
     stopped_heading_noise: bool = True        # a stopped phone reports any heading
@@ -253,9 +255,23 @@ class Unit:
             return centre
         return geo.destination(*centre, (self.bearing_at(t) + (90.0 if lat > 0 else -90.0)) % 360, abs(lat))
 
+    def fix_time(self, t: float) -> float:
+        """When the fix sent at time t was taken."""
+        for a, b in self.frozen:
+            if a <= t < b:
+                t = a
+        return max(0.0, t - self.lag_s)
+
     def fix(self, t: float):
         """(point, speed, heading, accuracy) as the phone would send it at time t."""
-        t = max(0.0, t - self.lag_s)
+        t = self.fix_time(t)
+        if getattr(self, "_sent", None) is not None and self._sent[0] == t:
+            return self._sent[1]                 # the same fix again: the very same values
+        out = self._fix_at(t)
+        self._sent = (t, out)
+        return out
+
+    def _fix_at(self, t: float):
         p = self.true_pos(t)
         if self.noise_m:
             p = geo.destination(*p, 0.0, self._rng.gauss(0.0, self.noise_m))
@@ -313,8 +329,8 @@ class Sim:
         self._t = 0.0
         real = detector.assess_conflict
 
-        def traced(own_id, own, other_id, other):
-            out = real(own_id, own, other_id, other)
+        def traced(own_id, own, other_id, other, **kw):
+            out = real(own_id, own, other_id, other, **kw)
             if out is not None:
                 now = datetime.now(timezone.utc)
                 self.trace.append({
@@ -378,7 +394,9 @@ class Sim:
                     if u.is_silent(t):
                         continue
                     p, v, h, acc = u.fix(t)
-                    await vehicle_service.record_ping(self.db, u.id, VehicleType.private, p[0], p[1], v, h, None, acc, None)
+                    age = (t - u.fix_time(t)) if u.send_age else None
+                    await vehicle_service.record_ping(self.db, u.id, VehicleType.private, p[0], p[1], v, h, None, acc, None,
+                                                      **({"fix_age_s": age} if age is not None else {}))
                     await self._chain(u.id)
                 for a, b in pairs:
                     rec = log[(a, b)]

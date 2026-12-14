@@ -42,7 +42,9 @@ def _lane_key(vehicle_id: str) -> str:
     return f"trajectory:lane:{vehicle_id}"
 
 
-LANE_SAMPLES = 12
+lane_key = _lane_key          # collision_service reads the same fixes (units travelling together)
+
+LANE_SAMPLES = 16
 REBASE_MIN_AGE_S = 0.2
 
 

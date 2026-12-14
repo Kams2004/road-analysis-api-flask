@@ -93,7 +93,7 @@ async def ping_vehicle(
     await vehicle_service.record_ping(
         db, vehicle_id, vehicle.vehicle_type,
         body.latitude, body.longitude, body.speed_mps, body.heading, body.ts,
-        body.accuracy_m, body.acceleration_mps2,
+        body.accuracy_m, body.acceleration_mps2, fix_age_s=body.fix_age_s,
     )
 
     # Non-blocking: keep the road-aware state (Step 2), predicted trajectory
@@ -159,6 +159,10 @@ async def nearby_vehicles(body: VehicleNearbyIn, db: AsyncSession = Depends(get_
     items = await vehicle_service.query_nearby(
         body.latitude, body.longitude, radius, body.exclude_vehicle_id,
     )
+    if body.exclude_vehicle_id:
+        with_me = await collision_service.companions(body.exclude_vehicle_id, [i["vehicle_id"] for i in items])
+        for item in items:
+            item["travelling_with"] = item["vehicle_id"] in with_me
     return VehicleNearbyOut(
         total=len(items),
         items=[VehicleLiveOut(**item) for item in items],

@@ -15,11 +15,20 @@ last few samples): the live `speed_mps` / `heading` are smoothed over the
 last 3 of them (trajectory/smoothing.py) so one jittery GPS fix does not
 drive the prediction; the raw values stay in `raw_speed_mps` / `raw_heading`.
 
+When a fix was taken
+────────────────────
+The time of a fix is what the predictions start from. An app that says how old its fix is
+(`fix_age_s`) gives it exactly: reception time minus that age (the phone's clock is not used, a
+wrong one cannot hurt). Without it the reception time stands. A phone whose GPS gives nothing new
+sends its last fix again, second after second: the same position from a unit that was moving is the
+same fix, and keeps its time — it used to be read as a unit standing still at full speed, which the
+next real fix turned into a unit racing up behind the others (`ts_exact`: the time is exact).
+
 Earlier versions kept a plate / driver id in the registry and the live hash;
 forget_identities() removes what remains of them from Redis (start-up).
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,11 +84,27 @@ async def record_ping(
     ts: Optional[datetime],
     accuracy_m: Optional[float] = None,
     acceleration_mps2: Optional[float] = None,
+    fix_age_s: Optional[float] = None,
 ) -> None:
-    ts = ts or datetime.now(timezone.utc)
+    exact = ts is not None or fix_age_s is not None
+    if ts is None:
+        ts = datetime.now(timezone.utc)
+        if fix_age_s is not None:
+            ts -= timedelta(seconds=min(MAX_FIX_AGE_S, max(0.0, fix_age_s)))
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     r = get_redis()
+
+    previous = None
+    try:
+        previous = _parse_hash(vehicle_id, await r.hgetall(_hash_key(vehicle_id)))
+    except Exception:
+        previous = None
+    if _same_fix(previous, latitude, longitude, speed_mps):
+        # The last fix sent again (the GPS gave nothing new): the unit stays live, its fix keeps its time.
+        await r.expire(_hash_key(vehicle_id), settings.VEHICLE_LIVE_TTL_S)
+        await r.geoadd(GEO_KEY, [longitude, latitude, vehicle_id])
+        return
 
     reported_speed, reported_heading = speed_mps, heading
     if speed_mps is None or heading is None:
@@ -104,6 +129,7 @@ async def record_ping(
             "accuracy_m": opt(accuracy_m),
             "acceleration_mps2": opt(acceleration_mps2),
             "ts": ts.isoformat(),
+            "ts_exact": "1" if exact else "",
         },
     )
     # A vehicle that stops and then goes silent (app closed, phone asleep, broken down) is most likely
@@ -122,6 +148,22 @@ async def record_ping(
         if vehicle is not None:
             vehicle.last_seen = ts.replace(tzinfo=None)
             await db.commit()
+
+
+MAX_FIX_AGE_S = 60.0          # an older fix is taken as that old (the unit is stale either way)
+SAME_FIX_DEG = 1e-7           # about a centimetre: two fixes of a moving phone never agree that well
+
+
+def _same_fix(previous: Optional[dict], latitude: float, longitude: float, speed_mps: Optional[float]) -> bool:
+    """The fix just received is the previous one sent again: the very same position from a unit that
+    reports a speed above standing still (a stopped unit's position may well not change)."""
+    if not previous:
+        return False
+    moving = thresholds.current().stationary_speed_mps
+    speed = speed_mps if speed_mps is not None else previous.get("raw_speed_mps")
+    if speed is None or speed <= moving:
+        return False
+    return (abs(previous["latitude"] - latitude) < SAME_FIX_DEG and abs(previous["longitude"] - longitude) < SAME_FIX_DEG)
 
 
 DERIVE_MIN_DT_S, DERIVE_MAX_DT_S = 0.5, 10.0
@@ -195,6 +237,7 @@ def _parse_hash(vehicle_id: str, h: dict) -> Optional[dict]:
         "raw_speed_mps": float(h["raw_speed_mps"]) if h.get("raw_speed_mps") else None,
         "raw_heading": float(h["raw_heading"]) if h.get("raw_heading") else None,
         "ts": h["ts"],
+        "ts_exact": bool(h.get("ts_exact")),
         # display.py: where to draw it (held still when stopped, snapped onto its road)
         "display_latitude": float(h["display_latitude"]) if h.get("display_latitude") else None,
         "display_longitude": float(h["display_longitude"]) if h.get("display_longitude") else None,

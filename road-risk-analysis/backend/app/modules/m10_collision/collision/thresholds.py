@@ -99,6 +99,15 @@ Reliability of layer 1 (docs/COLLISION-PREVENTION.md):
   headway_min_s              following in the same lane above headway_min_speed_mps with a time
                              gap under this: WARNING (following distance), even when not closing;
                              0 = off
+  stopped_notice_s           a stopped vehicle in the path that ordinary braking still suffices for
+                             is said (MONITOR) once the mover is this many seconds from it — it used
+                             to stay silent until hard braking was needed (3 s away at 25 km/h);
+                             not below stopped_notice_min_speed_mps (a queue closing up); 0 = off
+  together_gap_m             units that travel together — several phones in one vehicle, a vehicle
+                             staying right behind another — never alert each other
+                             (collision/together.py): mean offset of their fixes over
+                             together_min_s within together_gap_m + together_time_slack_s × speed,
+                             same speed, same way; kept together_hold_s without news; 0 = off
   candidate_cap              at most this many nearest approaching vehicles
                              are assessed per ping
   pair_cache_ttl_s           a pair assessed from the same two telemetry
@@ -191,6 +200,12 @@ class CollisionSettings(BaseModel):
     stopped_unsure_min_speed_mps: float = Field(10.0, ge=0, le=40)
     stopped_hold_s:            float = Field(120.0, ge=0, le=900)
     crossing_clear_gap_s:      float = Field(4.0, ge=0, le=30)
+    stopped_notice_s:          float = Field(8.0, ge=0, le=30)
+    stopped_notice_min_speed_mps: float = Field(4.5, ge=0, le=40)
+    together_gap_m:            float = Field(10.0, ge=0, le=50)
+    together_time_slack_s:     float = Field(1.0, ge=0, le=3)
+    together_min_s:            float = Field(8.0, ge=3, le=60)
+    together_hold_s:           float = Field(30.0, ge=0, le=300)
     headway_min_s:             float = Field(0.7, ge=0, le=3)
     headway_min_speed_mps:     float = Field(13.9, ge=0, le=60)
     candidate_cap:             int   = Field(30, ge=1, le=500)

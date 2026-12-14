@@ -59,6 +59,11 @@ class VehiclePingIn(BaseModel):
         "predictor derives it from successive speeds."), examples=[0.4])
     ts:        Optional[datetime] = Field(None, description=(  # device timestamp; server time used if omitted
         "Device timestamp of the fix (ISO 8601, UTC if no offset); server time when omitted."))
+    fix_age_s: Optional[float] = Field(None, ge=0, le=86400, description=(
+        "Seconds between the GPS fix and this request, measured on the device (its clock is not used). "
+        "The fix is then dated reception time minus this age — preferred to `ts`, ignored when `ts` is sent. "
+        "Without either, the fix is dated at reception: a fix sent late, or sent again while the GPS gives "
+        "nothing new, is then taken for a fresh one."), examples=[0.4])
 
     @field_validator("latitude")
     @classmethod
@@ -116,6 +121,10 @@ class VehicleLiveOut(BaseModel):
         "its road while it drives on one (raw fix otherwise). Null before its first processed ping."))
     display_longitude: Optional[float] = Field(None, description="Where to draw the vehicle, longitude.")
     display_snapped:   bool = Field(False, description="`display_*` is on the vehicle's map-matched road.")
+    travelling_with:   bool = Field(False, description=(
+        "`/vehicles/nearby` with `exclude_vehicle_id`: this unit travels together with the caller's "
+        "(another phone in the same vehicle, or a vehicle staying right behind it) — no alert is raised "
+        "between the two, and an app need not draw it as another vehicle."))
 
 
 class PingAck(BaseModel):

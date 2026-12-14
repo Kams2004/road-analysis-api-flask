@@ -229,15 +229,39 @@ async def test_fast_approach_on_a_stopped_queue_alerts(world):
     assert "stopped vehicle ahead" in alerts[0].reason
 
 
-@pytest.mark.parametrize("behind_m, level", [(80.0, None), (60.0, AlertLevel.WARNING), (45.0, AlertLevel.HIGH_WARNING)])
+@pytest.mark.parametrize("behind_m, level", [(200.0, None), (80.0, AlertLevel.MONITOR), (60.0, AlertLevel.WARNING),
+                                             (45.0, AlertLevel.HIGH_WARNING)])
 async def test_a_stopped_vehicle_is_announced_early_enough_to_brake(world, behind_m, level):
     # 54 km/h towards a stopped car: 1.5 s of delivery + reaction at full speed (22 m) come first,
-    # then comfortable braking — the first warning comes ~60 m before it, not at 25 m.
+    # then comfortable braking — the first warning comes ~60 m before it, not at 25 m. Before that,
+    # from 8 s away (stopped_notice_s), it is said at the first level.
     world.use(ew_road())
     await world.settle("B", KAMBO, 0.0, 90.0, accuracy=5.0)
     await world.settle("A", east(-behind_m), 15.0, 90.0, accuracy=5.0)
     alerts = await world.both("A", "B")
     assert [a.level for a in alerts] == ([level] if level else [])
+
+
+@pytest.mark.parametrize("speed, behind_m, level", [
+    (7.0, 45.0, AlertLevel.MONITOR),      # 25 km/h, 6 s away: said (field test of 2026-12-14: it stayed silent)
+    (7.0, 70.0, None),                    # 10 s away: not yet
+    (4.0, 20.0, None),                    # 14 km/h: closing up on a queue
+])
+async def test_a_stopped_vehicle_in_the_path_is_said_in_town(world, speed, behind_m, level):
+    world.use(ew_road())
+    await world.settle("B", KAMBO, 0.0, 90.0, accuracy=5.0)
+    await world.settle("A", east(-behind_m), speed, 90.0, accuracy=5.0)
+    alerts = await world.both("A", "B")
+    assert [a.level for a in alerts] == ([level] if level else [])
+    if level:
+        assert alerts[0].encounter == "stationary" and "stopped vehicle" in alerts[0].reason.lower()
+
+
+async def test_a_stopped_vehicle_beside_the_path_is_not_said_in_town(world):
+    world.use(ew_road())
+    await world.settle("B", north(7.0, KAMBO), 0.0, 180.0, accuracy=5.0)   # parked 7 m from the lane
+    await world.settle("A", east(-45), 7.0, 90.0, accuracy=5.0)
+    assert await world.both("A", "B") == []
 
 
 @pytest.mark.parametrize("noisy_heading", [270.0, 160.0, 20.0])

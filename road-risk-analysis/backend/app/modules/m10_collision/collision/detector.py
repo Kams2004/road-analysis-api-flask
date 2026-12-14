@@ -412,10 +412,14 @@ def assess_conflict(
     trajectory_a: Trajectory,
     vehicle_b_id: str,
     trajectory_b: Trajectory,
+    together_s: Optional[float] = None,
 ) -> Optional[VehicleConflict]:
     """The Step 4 entrypoint. Returns None only for the degenerate
     self-comparison case; every other outcome (including "no conflict") is a
-    VehicleConflict so callers can see *why* something wasn't flagged."""
+    VehicleConflict so callers can see *why* something wasn't flagged.
+    `together_s`: for how long the two have been travelling together (collision/together.py —
+    several phones in one vehicle, a vehicle staying right behind another), None when they do not:
+    such a pair is never a conflict."""
     if vehicle_a_id == vehicle_b_id:
         return None
 
@@ -569,6 +573,11 @@ def assess_conflict(
         # the right or left of the line the mover drives — against the mover's own lane position.
         mover, still = (trajectory_b, trajectory_a) if stopped_a else (trajectory_a, trajectory_b)
         silent_stopped = still.status == TrajectoryStatus.STALE
+        if not still.recently_moving:
+            # stopped for a while (parked, broken down, or never seen moving): the direction it is
+            # said to face is the phone's noise, so "the lane of the other direction" / "the next
+            # lane" are not known from it — only its place across the mover's path, below
+            passing = next_lane = False
         acc_still = still.gps_accuracy_m if still.gps_accuracy_m is not None else cfg.assumed_accuracy_m
         acc_mover = mover.gps_accuracy_m if mover.gps_accuracy_m is not None else cfg.assumed_accuracy_m
         cross = (cross_track_m((still.raw_latitude, still.raw_longitude), _path(mover))
@@ -628,7 +637,10 @@ def assess_conflict(
     reason = None
     clear_now = False
     level_rule: Optional[str] = None
-    if stopped_a and stopped_b:
+    notice_s: Optional[float] = None
+    if together_s is not None:
+        risk, reason, clear_now = ConflictRiskLevel.NONE, f"travelling together for {together_s:.0f} s", True
+    elif stopped_a and stopped_b:
         risk, reason, clear_now = ConflictRiskLevel.NONE, "both vehicles are stopped", True
     elif headway_s is not None and separating:
         risk, reason, level_rule = ConflictRiskLevel.MODERATE, f"following distance {headway_s:.1f} s", "following"
@@ -666,6 +678,15 @@ def assess_conflict(
         decel_txt = "∞" if math.isinf(required_decel) else f"{required_decel:.1f}"
         if risk == ConflictRiskLevel.NONE:
             reason = f"stopped vehicle ahead, ordinary braking suffices ({decel_txt} m/s²)"
+            # Still worth saying before braking gets hard: the mover is a few seconds from it
+            # (the first level only, and not to a queue closing up at walking pace).
+            mover_speed = speed_b if stopped_a else speed_a
+            if (cfg.stopped_notice_s > 0 and mover_speed >= cfg.stopped_notice_min_speed_mps
+                    and d0 / mover_speed <= cfg.stopped_notice_s):
+                notice_s = d0 / mover_speed
+                risk, level_rule = ConflictRiskLevel.LOW, "ceiling"
+                reason = (f"stopped vehicle near the path ({offset:.1f} m from it), {notice_s:.0f} s ahead"
+                          if beside_unsure and offset is not None else f"stopped vehicle ahead, {notice_s:.0f} s away")
         else:
             reason = f"stopped vehicle ahead, {decel_txt} m/s² needed to stop"
         # Not surely in the path (it may stand on the edge), or not heard from since it stopped:
