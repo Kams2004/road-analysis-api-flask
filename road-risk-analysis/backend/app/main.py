@@ -10,7 +10,7 @@ from app.api.router import register_routes
 from app.api import openapi as doc
 from app.core.config import settings
 from app.core import audit as audit_service
-from app.core import rate_limit, redact
+from app.core import rate_limit, redact, slashes
 from app.core.db.session import init_db, AsyncSessionLocal
 from app.modules.m01_security.auth_service import seed_roles, bootstrap_admin
 from app.modules.m06_hazards import hazard_service
@@ -204,6 +204,8 @@ async def security_headers(request: Request, call_next):
 
 # Every module router with its access rules — app/api/router.py.
 register_routes(app)
+# An address with or without its last "/" is served directly, never by a redirect — app/core/slashes.py.
+slashes.install(app)
 
 
 # Built-in rejection reasons and their kinds: app.modules.m06_hazards.rejection_seeds

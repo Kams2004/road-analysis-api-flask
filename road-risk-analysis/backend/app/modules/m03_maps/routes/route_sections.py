@@ -38,7 +38,7 @@ from app.modules.m08_historical.routes.historical import _ROUTE_PREVIEW_ERRORS, 
 from app.core.config import settings
 from app.core.db.session import get_db
 from app.core.settings_service import MapSettings, MobileSettings, RouteSection, RoutesSettings, get_cached
-from app.modules.m03_maps import geocoding, google_maps
+from app.modules.m03_maps import geocoding, google_line, google_maps
 from app.modules.m03_maps.map_tiles import wants_google
 
 logger = logging.getLogger(__name__)
@@ -96,13 +96,21 @@ async def preview(
                        examples=["4.0511,9.7679"]),
     to: str = Query(..., description="End point as `lat,lon` (WGS84 degrees).", examples=["3.8480,11.5021"]),
     alternatives: bool = Query(True, description="Also return alternative routes (up to 3 in total)."),
-    _: Principal = Depends(route_reader),
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(route_reader),
 ):
     """
     Driving route(s) between two points through the platform's OSRM server: the recommended route
-    first, then up to 2 alternatives, with length (metres) and duration (seconds).
+    first, then up to 2 alternatives, with length (metres) and duration (seconds). For an account on
+    the Google map the line follows the road as that map draws it.
     """
-    return await route_preview(from_=from_, to=to, alternatives=alternatives)
+    out = await route_preview(from_=from_, to=to, alternatives=alternatives)
+    cfg: MapSettings = await get_cached(db, "maps")  # type: ignore[assignment]
+    if on_google(cfg, principal):
+        lines = await asyncio.gather(*(google_line.redraw(cfg.google_api_key, r.geometry) for r in out.routes))
+        for r, line in zip(out.routes, lines):
+            r.geometry = line
+    return out
 
 
 # ── Geocoding (Nominatim proxy) ─────────────────────────────────────────────

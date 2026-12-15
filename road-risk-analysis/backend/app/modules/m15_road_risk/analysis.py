@@ -28,6 +28,7 @@ import numpy as np
 
 from app.modules.m15_road_risk import criteria as K
 from app.modules.m15_road_risk import geometry as G
+from app.modules.m15_road_risk.osm_index import is_flyover
 
 LatLon = Tuple[float, float]
 
@@ -371,7 +372,7 @@ def auto_values(us: List[Unit], spots_in: List[dict], features: Dict[str, list],
         if br:
             def blanes(f):
                 ln, wd = f.info.get("lanes"), f.info.get("width")
-                if (ln and ln <= 1) or (wd and wd < 6):
+                if ((ln and ln <= 1) or (wd and wd < 6)) and not f.info.get("ramp"):
                     return "one_lane"
                 if ln and ln >= 3:
                     return "three_plus"
@@ -488,13 +489,13 @@ def black_spots(bends: List[G.Bend], series: List[G.Series], features: Dict[str,
     for f in features.get("bridge", []):
         before = [x for x in bends_sorted if f.along_m - BRIDGE_AFTER_BEND_M <= x.end_m <= f.along_m + 10
                   and x.radius_m < BRIDGE_BEND_RADIUS_M]
-        if before:
+        if before and not is_flyover(f):                 # an interchange is not a bridge after a bend
             x = before[-1]
             add(f.along_m, "bridge_after_bend", "Pont immédiatement à la sortie d'un virage", CATS_ALL,
                 f"Pont {max(0, f.along_m - x.end_m):.0f} m après un virage de rayon ≈ {x.radius_m:.0f} m"
                 + (f" ({f.name})" if f.name else ""), f.lat, f.lon)
         ln, wd = f.info.get("lanes"), f.info.get("width")
-        if (ln and ln <= 1) or (wd and wd < 6):
+        if ((ln and ln <= 1) or (wd and wd < 6)) and not f.info.get("ramp"):
             add(f.along_m, "one_lane_bridge", "Pont à voie unique", ["infrastructure", "traffic"],
                 f"Pont {('« ' + f.name + ' » ') if f.name else ''}: {ln or '?'} voie(s), largeur {wd or '?'} m",
                 f.lat, f.lon)
@@ -537,8 +538,13 @@ def black_spots(bends: List[G.Bend], series: List[G.Series], features: Dict[str,
     # places seen on the videos: a rejected one removes the map spot of the same kind there
     rejected = [(MAP_KIND[p["kind"]], p["along_m"]) for p in observed if p["status"] == "rejected"]
     spots = [s for s in spots if not any(k in s["kinds"] and abs(s["along_m"] - m) <= REJECT_M for k, m in rejected)]
+    flyovers = [(f.along_m, f.end_m or f.along_m) for f in features.get("bridge", []) if is_flyover(f)]
     for p in observed:
         if p["status"] == "rejected":
+            continue
+        # a place kept from before the interchanges were told apart; one a person confirmed stays
+        if p["kind"] == "bridge_after_bend" and p["status"] != "confirmed" and any(
+                a - REJECT_M <= p["along_m"] <= b + REJECT_M for a, b in flyovers):
             continue
         st = p.get("stats") or {}
         u = unit_at(p["along_m"])

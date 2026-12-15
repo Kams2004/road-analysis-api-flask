@@ -34,6 +34,11 @@ POI_RADIUS_M = {"place": 1500.0, "school": 150.0, "market": 150.0, "bus_stop": 3
                 "traffic_signals": 25.0, "level_crossing": 25.0, "guard_rail": 15.0}
 
 
+FLYOVER_MAX_M = 200.0            # a longer bridge over a road also crosses a river or a valley (the road runs along its bank)
+FLYOVER_RANK = 7                 # the road passed over: an ordinary road (osm_extract.HIGHWAY_RANK), not a track
+BRIDGE_WIDTH_MAX_M = 60.0        # a wider "width" tag is a typing error
+
+
 @dataclass
 class Feature:
     kind: str
@@ -44,6 +49,23 @@ class Feature:
     end_m: Optional[float] = None
     name: Optional[str] = None
     info: Dict[str, object] = field(default_factory=dict)
+
+
+def is_flyover(f: "Feature") -> bool:
+    """The bridge of an interchange (échangeur): a ramp, or a short bridge passing over another road.
+    Its bend is the interchange's own design, not a bridge that surprises the driver after a bend."""
+    if f.kind != "bridge":
+        return False
+    if f.info.get("ramp"):
+        return True
+    return bool(f.info.get("over_road")) and (f.end_m or f.along_m) - f.along_m <= FLYOVER_MAX_M
+
+
+def _crosses(a, b, c, d) -> bool:
+    """Segments a–b and c–d cut each other away from their ends (two roads meeting at a node do not)."""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
 
 
 class RouteLine:
@@ -175,6 +197,51 @@ class OsmIndex:
                 out[r[0]] = dict(zip(cols, r))
         return out
 
+    def passes_over_road(self, way: int, segs: Sequence[Tuple[float, float, float, float]]) -> bool:
+        """True when the bridge `way` (its segments) cuts another road that is not a bridge itself and
+        does not meet it: that road runs underneath."""
+        cells: Set[int] = set()
+        for la1, lo1, la2, lo2 in segs:
+            for la, lo in ((la1, lo1), ((la1 + la2) / 2, (lo1 + lo2) / 2), (la2, lo2)):
+                base = cell_of(la, lo, CELL)
+                cells.update(base + di * 100_000 + dj for di in (-1, 0, 1) for dj in (-1, 0, 1))
+        cl = list(cells)
+        for k in range(0, len(cl), 500):
+            part = cl[k:k + 500]
+            others = self.db.execute(
+                "SELECT s.lat1, s.lon1, s.lat2, s.lon2 FROM segs s JOIN ways w ON w.id = s.way "
+                f"WHERE s.cell IN ({','.join('?' * len(part))}) AND s.way != ? AND w.rank <= ? "
+                "AND COALESCE(w.bridge, 0) = 0", part + [way, FLYOVER_RANK]).fetchall()
+            for o in others:
+                if any(_crosses(b[:2], b[2:], o[:2], o[2:]) for b in segs):
+                    return True
+        return False
+
+    def flyover_at(self, lat: float, lon: float, radius_m: float = 60.0) -> bool:
+        """True when the bridge nearest to a position (within `radius_m`) belongs to an interchange."""
+        base = cell_of(lat, lon, CELL)
+        cells = [base + di * 100_000 + dj for di in (-1, 0, 1) for dj in (-1, 0, 1)]
+        rows = self.db.execute(
+            "SELECT DISTINCT s.way, w.highway FROM segs s JOIN ways w ON w.id = s.way "
+            f"WHERE s.cell IN ({','.join('?' * len(cells))}) AND w.bridge = 1", cells).fetchall()
+        kx = 111_320 * math.cos(math.radians(lat))
+        best: Optional[Tuple[float, int, str, list]] = None
+        for wid, highway in rows:
+            segs = self.db.execute("SELECT DISTINCT lat1, lon1, lat2, lon2 FROM segs WHERE way=?", (wid,)).fetchall()
+            for la1, lo1, la2, lo2 in segs:
+                ax, ay, bx, by = (lo1 - lon) * kx, (la1 - lat) * 110_540, (lo2 - lon) * kx, (la2 - lat) * 110_540
+                l2 = (bx - ax) ** 2 + (by - ay) ** 2
+                t = 0.0 if l2 == 0 else max(0.0, min(1.0, -(ax * (bx - ax) + ay * (by - ay)) / l2))
+                d = math.hypot(ax + t * (bx - ax), ay + t * (by - ay))
+                if d <= radius_m and (best is None or d < best[0]):
+                    best = (d, wid, highway or "", segs)
+        if best is None:
+            return False
+        _, wid, highway, segs = best
+        length = sum(math.hypot((lo2 - lo1) * kx, (la2 - la1) * 110_540) for la1, lo1, la2, lo2 in segs)
+        return is_flyover(Feature("bridge", 0.0, lat, lon, end_m=length, info={
+            "ramp": highway.endswith("_link"), "over_road": self.passes_over_road(wid, segs)}))
+
     # ── features ─────────────────────────────────────────────────────────────────────────────
     def structures(self, line: RouteLine, route_ways: Set[int]) -> List[Feature]:
         """Bridges / tunnels / roundabouts the route goes over or through: their road nodes placed on
@@ -187,9 +254,9 @@ class OsmIndex:
         for k in range(0, len(ids), 500):
             part = ids[k:k + 500]
             flagged += self.db.execute(
-                f"SELECT id, bridge, tunnel, roundabout, lanes, width, name FROM ways "
+                f"SELECT id, bridge, tunnel, roundabout, lanes, width, name, highway FROM ways "
                 f"WHERE id IN ({','.join('?' * len(part))}) AND (bridge=1 OR tunnel=1 OR roundabout=1)", part).fetchall()
-        for wid, bridge, tunnel, rb, lanes, width, name in flagged:
+        for wid, bridge, tunnel, rb, lanes, width, name, highway in flagged:
             pts = self.db.execute("SELECT lat1, lon1, lat2, lon2 FROM segs WHERE way=?", (wid,)).fetchall()
             along = []
             for la1, lo1, la2, lo2 in pts:
@@ -202,8 +269,11 @@ class OsmIndex:
             along.sort()
             a, b = along[0], along[-1]
             kind = "bridge" if bridge else "tunnel" if tunnel else "roundabout"
-            out.append(Feature(kind, a[0], a[1], a[2], end_m=b[0], name=name,
-                               info={"lanes": lanes, "width": width, "way": wid}))
+            info = {"lanes": lanes, "width": width if width and width <= BRIDGE_WIDTH_MAX_M else None, "way": wid}
+            if kind == "bridge":
+                info["ramp"] = str(highway or "").endswith("_link")
+                info["over_road"] = self.passes_over_road(wid, pts)
+            out.append(Feature(kind, a[0], a[1], a[2], end_m=b[0], name=name, info=info))
         # one way can be split in several pieces; merge pieces of the same kind that touch
         out.sort(key=lambda f: (f.kind, f.along_m))
         merged: List[Feature] = []
@@ -215,6 +285,9 @@ class OsmIndex:
                     m.info["lanes"] = f.info["lanes"]
                 if f.info.get("width") and not m.info.get("width"):
                     m.info["width"] = f.info["width"]
+                for k in ("ramp", "over_road"):
+                    if f.info.get(k):
+                        m.info[k] = True
             else:
                 merged.append(f)
         return sorted(merged, key=lambda f: f.along_m)

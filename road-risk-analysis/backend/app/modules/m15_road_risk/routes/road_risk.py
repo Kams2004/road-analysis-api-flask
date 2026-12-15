@@ -28,6 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Principal, api_error, get_principal
 from app.core.db.session import get_db
+from app.core.settings_service import get_cached
+from app.modules.m03_maps.routes.route_sections import on_google
 from app.modules.m15_road_risk import criteria as K
 from app.modules.m15_road_risk import preliminary as PR
 from app.modules.m15_road_risk import service as S
@@ -39,6 +41,12 @@ Direction = Literal["forward", "reverse"]
 
 def _who(p: Principal) -> Optional[str]:
     return p.label or p.id
+
+
+async def _google(db: AsyncSession, p: Principal) -> Optional[str]:
+    """The Google key when the caller's account is on the Google map: its lines follow Google's road."""
+    cfg = await get_cached(db, "maps")
+    return cfg.google_api_key if on_google(cfg, p) else None
 
 
 def _err(e: S.ArrError):
@@ -133,16 +141,17 @@ async def routes(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/segments", summary="Every analyst's segment of every route (live map)")
-async def all_segments(db: AsyncSession = Depends(get_db)):
+async def all_segments(db: AsyncSession = Depends(get_db), p: Principal = Depends(get_principal)):
     """Each segment with its route, direction, road on the map, level (its own annex 3 grid) and counts."""
-    return {"segments": await S.all_segments(db)}
+    return {"segments": await S.all_segments(db, await _google(db, p))}
 
 
 @router.get("/routes/geometry", summary="Every route's road (overview map)")
-async def routes_geometry(db: AsyncSession = Depends(get_db)):
-    """The line of each route (a point every ≈ 300 m): its forward analysis when computed, else the road
-    through its stops. With its level when computed."""
-    return {"routes": await S.routes_geometry(db), "triangle": await S.triangle_line()}
+async def routes_geometry(db: AsyncSession = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The road of each route through its stops, with its level when computed — for an account on the
+    Google map, as that map draws the road."""
+    key = await _google(db, p)
+    return {"routes": await S.routes_geometry(db, key), "triangle": await S.triangle_line(db, key)}
 
 
 class PreviewIn(BaseModel):
@@ -150,10 +159,10 @@ class PreviewIn(BaseModel):
 
 
 @router.post("/routes/preview", summary="The road through a route's stops while it is drawn")
-async def arr_route_preview(body: PreviewIn):
+async def arr_route_preview(body: PreviewIn, db: AsyncSession = Depends(get_db), p: Principal = Depends(get_principal)):
     """Line (a point every ≈ 40 m), length and time of the road through the stops, leg by leg — for the
     route builder (nothing is saved)."""
-    return await S.route_preview([(s.lat, s.lon) for s in body.stops])
+    return await S.route_preview([(s.lat, s.lon) for s in body.stops], await _google(db, p))
 
 
 @router.post("/routes", status_code=201, summary="Add a route")
@@ -199,20 +208,22 @@ async def delete_route(route_id: str, db: AsyncSession = Depends(get_db)):
 # ── analysis ────────────────────────────────────────────────────────────────────────────────
 
 @router.get("/routes/{route_id}/analysis", summary="The analysis of a route in one direction")
-async def analysis(route_id: str, direction: Direction = "forward", db: AsyncSession = Depends(get_db)):
+async def analysis(route_id: str, direction: Direction = "forward", db: AsyncSession = Depends(get_db),
+                   p: Principal = Depends(get_principal)):
     try:
         r = await S.get_route(db, route_id)
         a = await S.get_analysis(db, route_id, direction)
     except S.ArrError as e:
         raise _err(e)
-    return S.analysis_out(r, a, direction)
+    return await S.drawn(db, S.analysis_out(r, a, direction), r, await _google(db, p))
 
 
 @router.post("/routes/{route_id}/analysis/compute", summary="(Re)compute the analysis from the data")
 async def compute(route_id: str, direction: Direction = "forward", db: AsyncSession = Depends(get_db),
                   p: Principal = Depends(get_principal)):
     try:
-        return await S.compute(db, route_id, direction, _who(p))
+        out = await S.compute(db, route_id, direction, _who(p))
+        return await S.drawn(db, out, await S.get_route(db, route_id), await _google(db, p))
     except S.ArrError as e:
         raise _err(e)
 
@@ -221,7 +232,8 @@ async def compute(route_id: str, direction: Direction = "forward", db: AsyncSess
 async def patch_analysis(route_id: str, body: AnalysisPatch, direction: Direction = "forward",
                          db: AsyncSession = Depends(get_db), p: Principal = Depends(get_principal)):
     try:
-        return await S.update(db, route_id, direction, body.model_dump(exclude_unset=True, by_alias=True), _who(p))
+        out = await S.update(db, route_id, direction, body.model_dump(exclude_unset=True, by_alias=True), _who(p))
+        return await S.drawn(db, out, await S.get_route(db, route_id), await _google(db, p))
     except S.ArrError as e:
         raise _err(e)
 

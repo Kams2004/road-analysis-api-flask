@@ -14,7 +14,8 @@ Road events of one journey video, from the positions / speeds read on its overla
                                   before), lowest speed in the bend, sideways acceleration v² ÷ R
                series             ≥ 3 alternating bends
                bridge_after_bend  a bridge (OpenStreetMap extract) starting ≤ 100 m after a bend
-                                  of radius < 200 m, in the direction driven
+                                  of radius < 200 m, in the direction driven; not the bridge of an
+                                  interchange (a ramp, or a short bridge over another road)
                view               one point every `view_every_km` (section pictures)
 4. frames    approach / middle / exit pictures of each event, one picture per view (grab_frames)
 
@@ -624,11 +625,11 @@ def events_of_line(ln: Line, osm=None, *, bends: bool = True, series: bool = Tru
             }, [("approach", sr.start_m - APPROACH_M), ("middle", mid), ("exit", sr.end_m)]))
     if bridges and osm is not None and found:
         from app.modules.m15_road_risk.analysis import BRIDGE_AFTER_BEND_M, BRIDGE_BEND_RADIUS_M
-        from app.modules.m15_road_risk.osm_index import RouteLine
+        from app.modules.m15_road_risk.osm_index import RouteLine, is_flyover
         rl = RouteLine(pts, 10.0)
         along, way = osm.match(rl)
         for f in osm.structures(rl, {int(w) for w in way if w >= 0}):
-            if f.kind != "bridge":
+            if f.kind != "bridge" or is_flyover(f):         # an interchange is not a bridge after a bend
                 continue
             before = [x for x in found if f.along_m - BRIDGE_AFTER_BEND_M <= x.end_m <= f.along_m + 10
                       and x.radius_m < BRIDGE_BEND_RADIUS_M]

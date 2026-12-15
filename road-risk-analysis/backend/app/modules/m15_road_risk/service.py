@@ -23,9 +23,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.modules.m03_maps import google_line
 from app.modules.m15_road_risk import analysis as A
 from app.modules.m15_road_risk import criteria as K
 from app.modules.m15_road_risk import geometry as G
+from app.modules.m15_road_risk import google_lines as GLS
 from app.modules.m15_road_risk import segments as SEG
 from app.modules.m15_road_risk.models.arr import ArrAnalysis, ArrPreliminary, ArrRoute
 from app.modules.m15_road_risk.seed_routes import SEED_ROUTES
@@ -174,16 +176,16 @@ async def seed(db: AsyncSession) -> None:
 async def list_routes(db: AsyncSession) -> List[dict]:
     await seed(db)
     routes = (await db.execute(select(ArrRoute).order_by(ArrRoute.position, ArrRoute.name))).scalars().all()
-    rows = (await db.execute(select(ArrAnalysis.route_id, ArrAnalysis.direction, ArrAnalysis.result,
-                                    ArrAnalysis.computed_at))).all()
+    # the stored results weigh up to 1.5 MB each: only these parts of them are read
+    res = ArrAnalysis.result
+    rows = (await db.execute(select(ArrAnalysis.route_id, ArrAnalysis.direction, res["length_km"], res["route_score"],
+                                    res["counts"], ArrAnalysis.computed_at))).all()
     summ: Dict[str, dict] = {}
-    for rid, d, res, at in rows:
-        if res:
+    for rid, d, length_km, score, counts, at in rows:
+        if length_km is not None:
             summ.setdefault(rid, {})[d] = {
-                "length_km": res.get("length_km"), "level": (res.get("route_score") or {}).get("level"),
-                "pct": (res.get("route_score") or {}).get("pct"),
-                "black_spots": (res.get("counts") or {}).get("black_spots"),
-                "sections": (res.get("counts") or {}).get("sections"),
+                "length_km": length_km, "level": (score or {}).get("level"), "pct": (score or {}).get("pct"),
+                "black_spots": (counts or {}).get("black_spots"), "sections": (counts or {}).get("sections"),
                 "computed_at": at.isoformat() if at else None}
     return [route_out(r, summ.get(r.id, {})) for r in routes]
 
@@ -213,8 +215,13 @@ TRIANGLE_STOPS: List[LatLon] = [
 _TRIANGLE: Dict[str, List[List[float]]] = {}
 
 
-async def triangle_line() -> List[List[float]]:
-    """The national triangle's road (routed once per process; [] while routing is unavailable)."""
+async def triangle_line(db: Optional[AsyncSession] = None, google_key: Optional[str] = None) -> List[List[float]]:
+    """The national triangle's road (routed once per process; [] while routing is unavailable), on
+    Google's drawing of it for an account on that map."""
+    if db is not None and google_key:
+        lines = await GLS.get_many(db, google_key, [TRIANGLE_STOPS], osrm_route, overview=True, wait_s=2.0)
+        if lines:
+            return next(iter(lines.values()))
     if "line" not in _TRIANGLE:
         try:
             pts, _ = await osrm_route(TRIANGLE_STOPS)
@@ -229,7 +236,7 @@ async def _osrm_json(url: str) -> dict:
         return (await c.get(url)).json()
 
 
-async def route_preview(stops: Sequence[LatLon]) -> dict:
+async def route_preview(stops: Sequence[LatLon], google_key: Optional[str] = None) -> dict:
     """The road through the stops of a route being drawn: its line, length and time, leg by leg."""
     coords = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in stops)
     url = (f"{settings.OSRM_BASE_URL.rstrip('/')}/route/v1/{settings.OSRM_PROFILE}/{coords}"
@@ -242,27 +249,33 @@ async def route_preview(stops: Sequence[LatLon]) -> dict:
         raise ArrError(404, "no_route", data.get("message") or "No route found through these stops.")
     rt = data["routes"][0]
     line = [(lat, lon) for lon, lat in rt["geometry"]["coordinates"]]
+    if google_key:
+        line = await google_line.redraw(google_key, line)
     return {"line": _thin(line), "length_km": round(rt["distance"] / 1000, 1),
             "duration_min": round(rt["duration"] / 60),
             "legs": [{"km": round(l["distance"] / 1000, 1), "min": round(l["duration"] / 60)} for l in rt.get("legs", [])]}
 
 
-async def routes_geometry(db: AsyncSession) -> List[dict]:
-    """Every route's road for the overview map: the line of its forward analysis when computed, else
-    the road through its stops (routed once, kept until the stops change)."""
+async def routes_geometry(db: AsyncSession, google_key: Optional[str] = None) -> List[dict]:
+    """Every route's road for the overview map: the road through its stops (routed once, kept until the
+    stops change), else the line of its forward analysis. `google_key` (an account on the Google map):
+    the road as Google's map draws it."""
     await seed(db)
     routes = (await db.execute(select(ArrRoute).order_by(ArrRoute.position, ArrRoute.name))).scalars().all()
-    results = dict((await db.execute(select(ArrAnalysis.route_id, ArrAnalysis.result)
-                                     .where(ArrAnalysis.direction == "forward"))).all())
+    scores = dict((await db.execute(select(ArrAnalysis.route_id, ArrAnalysis.result["route_score"])
+                                    .where(ArrAnalysis.direction == "forward"))).all())
+    on_google = await GLS.get_many(db, google_key, [GLS.stops_of(r) for r in routes], osrm_route, overview=True)
     out, changed = [], False
     for r in routes:
-        res = results.get(r.id)
-        line: List[List[float]] = []
+        score = scores.get(r.id)
+        line: List[List[float]] = on_google.get(GLS.key_of(GLS.stops_of(r))) or []
         # the road as routed through the stops (full detail, simplified), kept until the stops change;
         # else the analysis' line (a point every 100 m), else the stops only (routing down)
         key = ";".join(f"{float(x['lat']):.5f},{float(x['lon']):.5f}" for x in r.stops or [])
         g = r.geometry or {}
-        if g.get("stops") == key and g.get("v") == GEOMETRY_VERSION and g.get("line"):
+        if line:
+            pass
+        elif g.get("stops") == key and g.get("v") == GEOMETRY_VERSION and g.get("line"):
             line = g["line"]
         elif len(r.stops or []) >= 2:
             try:
@@ -272,28 +285,38 @@ async def routes_geometry(db: AsyncSession) -> List[dict]:
                 changed = True
             except Exception:
                 line = []
-        if not line and res and res.get("sections"):
-            line = _thin([(la, lo) for _, la, lo in SEG.line_of(res)])
+        if not line and score:
+            a = await get_analysis(db, r.id, "forward")
+            if a and a.result and a.result.get("sections"):
+                line = _thin([(la, lo) for _, la, lo in SEG.line_of(a.result)])
         if not line:
             line = [[float(x["lat"]), float(x["lon"])] for x in r.stops or []]
         out.append({"id": r.id, "name": r.name, "region": r.region,
-                    "level": ((res or {}).get("route_score") or {}).get("level"),
-                    "computed": bool(res), "line": line})
+                    "level": (score or {}).get("level"), "computed": bool(score), "line": line})
     if changed:
         await db.commit()
     return out
 
 
-async def all_segments(db: AsyncSession) -> List[dict]:
+async def all_segments(db: AsyncSession, google_key: Optional[str] = None) -> List[dict]:
     """Every analyst's segment of every route (live map): what lies inside, its level, its road."""
-    rows = (await db.execute(select(ArrAnalysis, ArrRoute.name).join(ArrRoute, ArrRoute.id == ArrAnalysis.route_id))).all()
+    # the results are heavy: only those of the analyses that have segments are loaded
+    has = [i for i, sg in (await db.execute(select(ArrAnalysis.id, ArrAnalysis.segments))).all() if sg]
+    rows = (await db.execute(select(ArrAnalysis, ArrRoute).join(ArrRoute, ArrRoute.id == ArrAnalysis.route_id)
+                             .where(ArrAnalysis.id.in_(has)))).all() if has else []
+    lines = await GLS.get_many(db, google_key, [GLS.stops_of(r, a.direction) for a, r in rows], osrm_route, wait_s=3.0)
     out = []
-    for a, name in rows:
-        if not a.segments or not a.result:
+    for a, r in rows:
+        if not a.result:
             continue
-        for sg in SEG.out(a.segments, a.result):
-            sg.pop("grid", None)
-            out.append({**sg, "route_id": a.route_id, "route_name": name, "direction": a.direction})
+        segments = SEG.out(a.segments, a.result)
+        pts = lines.get(GLS.key_of(GLS.stops_of(r, a.direction)))
+        if pts:
+            line = GLS.Line(pts, float(a.result.get("length_km") or 0))
+            segments = GLS.draw_segments(segments, line) if line.fits else segments
+        for sg in segments:
+            sg = {k: v for k, v in sg.items() if k != "grid"}
+            out.append({**sg, "route_id": a.route_id, "route_name": r.name, "direction": a.direction})
     return out
 
 
@@ -322,15 +345,28 @@ async def get_analysis(db: AsyncSession, route_id: str, direction: str, create: 
     return a
 
 
+# parts of a stored result that only the server reads (segments, road-book): a third of its weight
+_KEPT_HERE = ("bends", "series", "events", "fleet", "segment_grids")
+
+
 def analysis_out(r: ArrRoute, a: Optional[ArrAnalysis], direction: str) -> dict:
     return {"route": route_out(r), "direction": direction,
-            "result": a.result if a else None,
+            "result": {k: v for k, v in a.result.items() if k not in _KEPT_HERE} if a and a.result else None,
             "cuts_km": a.cuts_km if a else None, "observation": a.observation if a else None,
             "manual_spots": a.manual_spots if a else [],
             "segments": SEG.out(a.segments, a.result) if a else [],
             "computed_at": a.computed_at.isoformat() if a and a.computed_at else None,
             "updated_by": a.updated_by if a else None,
             "updated_at": a.updated_at.isoformat() if a and a.updated_at else None}
+
+
+async def drawn(db: AsyncSession, out: dict, route: ArrRoute, google_key: Optional[str]) -> dict:
+    """The answer of an analysis, drawn on Google's road for an account on that map."""
+    if not google_key or not out.get("result"):
+        return out
+    stops = GLS.stops_of(route, out["direction"])
+    lines = await GLS.get_many(db, google_key, [stops], osrm_route)
+    return await asyncio.to_thread(GLS.draw_analysis, out, lines.get(GLS.key_of(stops)))
 
 
 # ── data along the route ────────────────────────────────────────────────────────────────────

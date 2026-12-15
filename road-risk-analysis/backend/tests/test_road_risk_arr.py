@@ -127,6 +127,62 @@ def test_bridge_after_bend_rule():
     assert "pont immédiatement à la sortie d'un virage" in labels.lower() and "pont à voie unique" in labels.lower()
 
 
+def _osm(tmp_path, ways):
+    """A small extract: {id: (highway, bridge, [(lat, lon), …])}."""
+    import sqlite3
+
+    from app.modules.m15_road_risk import osm_extract as X
+    from app.modules.m15_road_risk.osm_index import OsmIndex
+    path = str(tmp_path / "osm.sqlite")
+    db = sqlite3.connect(path)
+    db.executescript(X.SCHEMA)
+    for wid, (hw, bridge, pts) in ways.items():
+        db.execute("INSERT INTO ways (id, highway, rank, bridge, tunnel, roundabout, width) VALUES (?,?,?,?,0,0,2293.9)",
+                   (wid, hw, X.ROAD_RANK[hw], bridge))
+        for (a, b), (c, d) in zip(pts, pts[1:]):
+            db.execute("INSERT INTO segs VALUES (?,?,?,?,?,?)", (X.cell_of((a + c) / 2, (b + d) / 2), wid, a, b, c, d))
+    db.commit()
+    db.close()
+    return OsmIndex(path)
+
+
+def test_an_interchange_is_not_a_bridge_after_a_bend(tmp_path):
+    from app.modules.m15_road_risk.osm_index import RouteLine, is_flyover
+    # an east–west road along latitude 4.0: five bridges of ≈ 55 m, one of ≈ 330 m
+    road = lambda a, b: [(4.0, a), (4.0, b)]
+    under = lambda lon: [(3.9990, lon), (4.0010, lon)]
+    osm = _osm(tmp_path, {
+        1: ("primary", 1, road(9.7000, 9.7005)),              # over a river: nothing drawn under it
+        2: ("primary", 1, road(9.7100, 9.7105)), 12: ("secondary", 0, under(9.71025)),      # over a road
+        3: ("primary_link", 1, road(9.7200, 9.7205)),         # a ramp
+        4: ("primary", 1, road(9.7300, 9.7305)), 14: ("track", 0, under(9.73025)),          # over a field track
+        5: ("primary", 1, road(9.7400, 9.7430)), 15: ("secondary", 0, under(9.7402)),       # a long river bridge, a road on the bank
+        6: ("primary", 1, road(9.7500, 9.7505)), 16: ("secondary", 0, [(4.0, 9.7505), (4.0010, 9.7505)]),   # a junction at its end
+    })
+    line = RouteLine([(4.0, 9.699), (4.0, 9.752)], 10.0)
+    found = osm.structures(line, {1, 2, 3, 4, 5, 6})
+    assert [(f.info["way"], is_flyover(f)) for f in found] == [(1, False), (2, True), (3, True), (4, False), (5, False), (6, False)]
+    assert all(f.info["width"] is None for f in found)                       # 2,293.9 m wide: a typing error
+    assert osm.flyover_at(4.0, 9.7102) and osm.flyover_at(4.0, 9.7202)
+    assert not osm.flyover_at(4.0, 9.7002) and not osm.flyover_at(4.0, 9.7415) and not osm.flyover_at(4.0, 9.7050)
+
+    def kinds(way, observed=()):
+        f = next(x for x in found if x.info["way"] == way)
+        bend = G.Bend(f.along_m - 180, f.along_m - 60, f.along_m - 120, 70, 90, 80, (4.0, 9.7))
+        spots = A.black_spots([bend], [], {"bridge": [f]}, [], [A.Unit(0, 9000)], lambda m: (4.0, 9.7), observed)
+        return [k for s in spots for k in s["kinds"]]
+
+    def place(way, status):
+        m = next(x for x in found if x.info["way"] == way).along_m
+        return {"id": "p", "kind": "bridge_after_bend", "status": status, "along_m": m, "from_m": m - 100, "to_m": m,
+                "lat": 4.0, "lon": 9.7, "start": (4.0, 9.7), "end": (4.0, 9.7), "stats": {}, "frames": [], "passes": 1}
+    assert "bridge_after_bend" in kinds(1) and "bridge_after_bend" not in kinds(2) and "bridge_after_bend" not in kinds(3)
+    # places already seen on the videos follow the rule too, unless a person confirmed them
+    assert "bridge_after_bend" not in kinds(2, [place(2, "candidate")])
+    assert "bridge_after_bend" in kinds(2, [place(2, "confirmed")])
+    osm.close()
+
+
 # ── endpoints (SQLite, OSRM and the OSM extract replaced) ───────────────────────────────────
 
 @pytest.fixture
@@ -146,7 +202,7 @@ async def api(monkeypatch):
     from app.modules.m11_community.models.signalement import Signalement, SignalementType
     from app.modules.m13_admin.models.system_setting import SystemSetting
     from app.modules.m15_road_risk import service as S
-    from app.modules.m15_road_risk.models.arr import ArrAnalysis, ArrPreliminary, ArrRoute
+    from app.modules.m15_road_risk.models.arr import ArrAnalysis, ArrGoogleLine, ArrPreliminary, ArrRoute
     from app.modules.m15_road_risk.models.road import RoadEvent, RoadLocation, RoadRun
     from app.modules.m15_road_risk.routes.road_risk import router
 
@@ -159,7 +215,7 @@ async def api(monkeypatch):
     monkeypatch.setattr(S, "osm_index", lambda: None)
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    tables = [t.__table__ for t in (ArrRoute, ArrAnalysis, ArrPreliminary, Hazard, Signalement, Job, Detection,
+    tables = [t.__table__ for t in (ArrRoute, ArrAnalysis, ArrGoogleLine, ArrPreliminary, Hazard, Signalement, Job, Detection,
                                     JobTrackPoint, HistoricalEventRecord, SystemSetting, RoadRun, RoadLocation, RoadEvent)]
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
@@ -376,3 +432,51 @@ def test_section_line_follows_a_hairpin_and_carries_its_km():
     line = SEG.line_of(r)
     km, off, _ = SEG.locate(4.0 + 3000 * d, 9.7 + 30 * d, line)   # the middle of the hairpin
     assert off < 15 and abs(km - 3.03) < 0.05
+
+
+async def test_lines_follow_google_for_an_account_on_its_map(api, monkeypatch):
+    from app.modules.m03_maps import google_line as GL
+    from app.modules.m15_road_risk import google_lines as GLS
+    from app.modules.m15_road_risk.routes import road_risk as RR
+    c, line = api
+    made = []
+
+    async def road(key, pts, headings):                      # the same road, drawn 6 m further east
+        made.append(key)
+        i, j = (min(range(len(line)), key=lambda k: abs(line[k][0] - p[0]) + abs(line[k][1] - p[1])) for p in (pts[0], pts[-1]))
+        part = line[i:j + 1] if i < j else line[j:i + 1][::-1]
+        return [(a, b + 6 / 111_000) for a, b in part]
+    monkeypatch.setattr(GL, "_road", road)
+    db_of = next(v for k, v in c._transport.app.dependency_overrides.items() if k.__name__ == "get_db")
+
+    class _Sessions:
+        """Background work opens its own session: here, on the test's database."""
+        async def __aenter__(self):
+            self.g = db_of()
+            return await self.g.__anext__()
+
+        async def __aexit__(self, *a):
+            await self.g.aclose()
+    monkeypatch.setattr(GLS, "AsyncSessionLocal", _Sessions)
+    on = {"key": None}
+
+    async def google(db, p):
+        return on["key"]
+    monkeypatch.setattr(RR, "_google", google)
+
+    rid = (await c.post("/road-risk/routes", json={"name": "T", "stops": [
+        {"label": "A", "lat": line[0][0], "lon": line[0][1]}, {"label": "B", "lat": line[-1][0], "lon": line[-1][1]}]})).json()["id"]
+    osm = (await c.post(f"/road-risk/routes/{rid}/analysis/compute")).json()["result"]
+    assert not made and not set(osm) & {"bends", "events", "fleet", "segment_grids"}     # server-side parts stay here
+    on["key"] = "k"
+    goo = (await c.get(f"/road-risk/routes/{rid}/analysis")).json()["result"]
+    assert made
+    shift = [(b[1] - a[1]) * 111_000 for a, b in zip([s["geometry"][0] for s in osm["sections"]], [s["geometry"][0] for s in goo["sections"]])]
+    assert all(3 < x < 9 for x in shift)
+    assert [(s["from_km"], s["to_km"], s["level"]) for s in goo["sections"]] == [(s["from_km"], s["to_km"], s["level"]) for s in osm["sections"]]
+    n = len(made)
+    assert (await c.get(f"/road-risk/routes/{rid}/analysis")).json()["result"] == goo and len(made) == n        # kept
+    ov = next(r for r in (await c.get("/road-risk/routes/geometry")).json()["routes"] if r["id"] == rid)
+    assert 3 < (ov["line"][0][1] - line[0][1]) * 111_000 < 9
+    on["key"] = None                                          # another account: the platform's own line
+    assert (await c.get(f"/road-risk/routes/{rid}/analysis")).json()["result"] == osm

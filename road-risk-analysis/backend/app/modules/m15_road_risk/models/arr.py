@@ -3,7 +3,7 @@ analysis (§4). Created by Base.metadata.create_all at start-up (new tables, no 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.session import Base
@@ -47,6 +47,18 @@ class ArrAnalysis(Base):
     computed_at:  Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     updated_by:   Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at:   Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ArrGoogleLine(Base):
+    """A route redrawn on the road as Google's map shows it (google_lines.py), for the accounts on that
+    map. `key`: its stops in order. Dropped after 29 days (Google's terms: positions kept 30 days)."""
+    __tablename__ = "arr_google_lines"
+
+    key:      Mapped[str] = mapped_column(String, primary_key=True)
+    line:     Mapped[list] = mapped_column(JSON)           # [[lat, lon, metres along the route as analysed]]
+    overview: Mapped[list] = mapped_column(JSON)           # [[lat, lon]], fewer points
+    share:    Mapped[float] = mapped_column(Float, default=0.0)      # part of the road found on Google's map
+    made_at:  Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
 
 
 class ArrPreliminary(Base):
