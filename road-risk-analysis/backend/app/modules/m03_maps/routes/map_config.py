@@ -74,8 +74,10 @@ async def map_config(
     pref = principal.user.map_provider.value if principal.user is not None else None
     tiles = await resolve_tiles(cfg, pref, lang if isinstance(lang, str) else None)
     if principal.user is None:
-        # The app before sign-in may be shown the platform's Google map, but /maps answers accounts only.
-        tiles.services = services_for(cfg, False)
+        # The app before sign-in may be shown the platform's Google map: its routes are Google's too, to lie
+        # on the roads drawn there. Search and place names are for accounts only.
+        tiles.services = {**services_for(cfg, False),
+                          "routes": services_for(cfg, tiles.provider == "google" and principal.kind == "client")["routes"]}
     return {**tiles.as_dict(), "google_configured": bool(cfg.google_api_key)}
 
 

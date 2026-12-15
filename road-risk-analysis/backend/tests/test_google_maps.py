@@ -314,7 +314,8 @@ async def test_routes_with_traffic_only_on_the_google_map(monkeypatch, settings_
     out = await map_services.route(from_="4.0483,9.7043", to="4.0789,9.6766", heading=90.0, alternatives=True,
                                    db=None, principal=account("google"))
     assert out["provider"] == "google" and out["routes"][0]["distance_m"] == 7078
-    assert asked == {"origin": (4.0483, 9.7043), "destination": (4.0789, 9.6766), "heading": 90.0, "alternatives": True}
+    assert asked == {"origin": (4.0483, 9.7043), "destination": (4.0789, 9.6766), "heading": 90.0, "alternatives": True,
+                     "traffic": True}
     map_services.MapRouteOut(**out)                                            # fits the documented form
 
     async def call(who, to="4.0789,9.6766"):
@@ -468,4 +469,59 @@ async def test_before_sign_in_the_platform_map_comes_without_the_account_service
     settings_are(MapSettings(google_api_key="k", default_provider="google"))
     out = await map_config.map_config(lang="fr", db=None, principal=SimpleNamespace(kind="client", id="c1", user=None))
     assert out["provider"] == "google" and out["traffic_tile_urls"]
-    assert out["services"] == {"search": "osm", "names": "osm", "routes": "osm"}
+    # its routes are drawn on Google's tiles: they come from Google; the rest is for accounts
+    assert out["services"] == {"search": "osm", "names": "osm", "routes": "google"}
+    settings_are(MapSettings(google_api_key="k", default_provider="osm"))
+    out = await map_config.map_config(lang="fr", db=None, principal=SimpleNamespace(kind="client", id="c1", user=None))
+    assert out["provider"] == "osm" and out["services"]["routes"] == "osm"
+
+
+async def test_the_app_before_sign_in_gets_google_routes_within_a_budget(monkeypatch, settings_are):
+    guest = SimpleNamespace(kind="client", id="c1", user=None)
+    asked, spent = {}, []
+
+    async def routes(key, origin, destination, **kw):
+        asked.update(kw)
+        return [gm.parse_route(json.loads((FIXTURES / "google_route_douala.json").read_text()))]
+    monkeypatch.setattr(gm, "routes", routes)
+
+    async def call():
+        return await map_services.route(from_="4.0483,9.7043", to="4.0789,9.6766", heading=None, alternatives=True,
+                                        db=None, principal=guest)
+
+    settings_are(GOOGLE)                                                     # the platform's map is OpenStreetMap
+    with pytest.raises(HTTPException) as e:
+        await call()
+    assert e.value.status_code == 409
+
+    settings_are(MapSettings(google_api_key="k", default_provider="google"))
+    assert (await call())["provider"] == "google" and asked["traffic"] is False
+
+    async def empty(key, limit, window_s, redis_client=None):
+        spent.append((limit, window_s))
+        return window_s < 86_400
+    monkeypatch.setattr(map_services.rate_limit, "allow", empty)
+    with pytest.raises(HTTPException) as e:
+        await call()
+    assert (e.value.status_code, e.value.detail["code"]) == (503, "google_unavailable")
+    assert spent == [(map_services.GUEST_ROUTES_PER_MIN, 60), (map_services.GUEST_ROUTES_PER_DAY, 86_400)]
+
+    monkeypatch.setattr(map_services.settings, "AUTH_ENFORCED", True)
+    assert await map_services.route_caller(guest) is guest
+    with pytest.raises(HTTPException) as e:
+        await map_services.route_caller(SimpleNamespace(kind="anonymous", user=None))
+    assert e.value.status_code == 401
+
+
+async def test_a_route_without_the_traffic_asks_for_the_cheapest_answer(monkeypatch):
+    sent = {}
+
+    async def _call(service, key, method, url, **kw):
+        sent.update(kw)
+        return {"routes": []}
+    monkeypatch.setattr(gm, "_call", _call)
+    await gm.routes("k", (4.0, 9.7), (4.1, 9.8), traffic=False)
+    assert sent["json"]["routingPreference"] == "TRAFFIC_UNAWARE" and "extraComputations" not in sent["json"]
+    assert "travelAdvisory" not in sent["headers"]["X-Goog-FieldMask"] and "polyline" in sent["headers"]["X-Goog-FieldMask"]
+    await gm.routes("k", (4.0, 9.7), (4.1, 9.8))
+    assert sent["json"]["routingPreference"] == "TRAFFIC_AWARE" and "travelAdvisory" in sent["headers"]["X-Goog-FieldMask"]

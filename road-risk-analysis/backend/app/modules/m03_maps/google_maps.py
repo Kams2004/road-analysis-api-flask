@@ -377,20 +377,26 @@ _ROUTE_FIELDS = ",".join("routes." + f for f in (
 
 
 async def routes(key: str, origin: tuple[float, float], destination: tuple[float, float], *,
-                 heading: Optional[float] = None, alternatives: bool = True) -> list[dict]:
+                 heading: Optional[float] = None, alternatives: bool = True, traffic: bool = True) -> list[dict]:
     """Driving routes (lat, lon) → (lat, lon) with the traffic of the moment, fastest first; [] when
-    there is none. `heading` (degrees): the way the vehicle is moving, so the route starts that way."""
+    there is none. `heading` (degrees): the way the vehicle is moving, so the route starts that way.
+    `traffic` False: the same roads without the traffic, billed by Google at its lowest price."""
     start: dict = {"location": {"latLng": {"latitude": origin[0], "longitude": origin[1]}}}
     if heading is not None and math.isfinite(heading):
         start["location"]["heading"] = int(round(heading)) % 360
     body = {
         "origin": start,
         "destination": {"location": {"latLng": {"latitude": destination[0], "longitude": destination[1]}}},
-        "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE", "computeAlternativeRoutes": bool(alternatives),
-        "languageCode": "en", "units": "METRIC", "extraComputations": ["TRAFFIC_ON_POLYLINE"],
+        "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE" if traffic else "TRAFFIC_UNAWARE",
+        "computeAlternativeRoutes": bool(alternatives), "languageCode": "en", "units": "METRIC",
         "polylineQuality": "HIGH_QUALITY", "polylineEncoding": "ENCODED_POLYLINE",
     }
+    fields = _ROUTE_FIELDS
+    if traffic:
+        body["extraComputations"] = ["TRAFFIC_ON_POLYLINE"]
+    else:
+        fields = ",".join(f for f in fields.split(",") if "travelAdvisory" not in f)
     data = await _call("routes", key, "POST", _ROUTES, json=body,
-                       headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": _ROUTE_FIELDS})
+                       headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": fields})
     out = [r for r in (parse_route(x) for x in data.get("routes") or []) if r]
     return sorted(out, key=lambda r: r["duration_s"])

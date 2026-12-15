@@ -6208,7 +6208,7 @@
           "Map configuration"
         ],
         "summary": "Get driving routes with live traffic",
-        "description": "Driving routes computed by Google Routes with the traffic of the moment: travel time, time lost\nin traffic, slow stretches and the manoeuvres, in the form the app already reads from OSRM.\n\nOnly for an account on the Google map. On any refusal (`409`, `503`) the app computes the route\nas it does for the other accounts (OSRM); travel times then come without traffic.\n\n---\n**Authentication:** Any signed-in user (`Authorization: Bearer`) — no module permission needed.",
+        "description": "Driving routes computed by Google Routes with the traffic of the moment: travel time, time lost\nin traffic, slow stretches and the manoeuvres, in the form the app already reads from OSRM.\n\nOnly for an account on the Google map, and for the app before sign-in when the platform's map is\nGoogle (then without the traffic: `delay_s` 0, `traffic` empty). On any refusal (`409`, `503`) the app computes the route\nas it does for the other accounts (OSRM); travel times then come without traffic.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
         "operationId": "route",
         "parameters": [
           {
@@ -6306,6 +6306,15 @@
                       "detail": {
                         "code": "session_expired",
                         "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
                       }
                     }
                   }
@@ -6429,9 +6438,12 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
           }
         ],
-        "x-api-key": false
+        "x-api-key": true
       }
     },
     "/mobile-config/": {
@@ -31652,7 +31664,7 @@
           "Routes & geocoding"
         ],
         "summary": "Preview driving routes between two points",
-        "description": "Driving route(s) between two points through the platform's OSRM server: the recommended route\nfirst, then up to 2 alternatives, with length (metres) and duration (seconds).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
+        "description": "Driving route(s) between two points through the platform's OSRM server: the recommended route\nfirst, then up to 2 alternatives, with length (metres) and duration (seconds). For an account on\nthe Google map the line follows the road as that map draws it.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `map:view` or `historical:view` or `signalements:view` or `navigate:view` or `detections:view`",
         "operationId": "preview",
         "parameters": [
           {
@@ -37891,7 +37903,7 @@
           "Road risk assessment (ARR)"
         ],
         "summary": "Every route's road (overview map)",
-        "description": "The line of each route (a point every ≈ 300 m): its forward analysis when computed, else the road\nthrough its stops. With its level when computed.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`",
+        "description": "The road of each route through its stops, with its level when computed — for an account on the\nGoogle map, as that map draws the road.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `road_risk:view`",
         "operationId": "routes_geometry",
         "responses": {
           "200": {
