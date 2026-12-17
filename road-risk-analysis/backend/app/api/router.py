@@ -12,7 +12,7 @@ from app.api import health
 from app.modules.m01_security.routes import auth, users, roles
 from app.modules.m02_dashboard.routes import stats
 from app.modules.m03_maps.routes import map_config
-from app.modules.m03_maps.routes import map_services, route_sections
+from app.modules.m03_maps.routes import map_services, route_sections, shared_trips, speed_sections
 from app.modules.m05_ai_detection.routes import ai_models
 from app.modules.m06_hazards.routes import detections, datasets, rejection_reasons, cluster_config
 from app.modules.m06_hazards.routes import hazards, cluster_areas, clustering
@@ -75,6 +75,13 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(audit_logs.router, prefix="/audit-logs", tags=[doc.TAG_AUDIT])
     app.include_router(map_config.router, prefix="/map-config", tags=[doc.TAG_MAP])
     app.include_router(map_services.router, prefix="/maps", tags=[doc.TAG_MAP])
+    app.include_router(shared_trips.router, prefix="/trips", tags=[doc.TAG_MAP])
+    # Speed limits registered by hand: the mobile app reads the list and reports a wrong one.
+    app.include_router(speed_sections.router, prefix="/speed-sections", tags=[doc.TAG_MAP], dependencies=[module_guard(
+        "detections",
+        overrides={("POST", "/speed-sections/sync"): ("detections", EDIT)},
+        client_routes={("GET", "/speed-sections/"), ("POST", "/speed-sections/{section_id}/reports")},
+    )])
     app.include_router(mobile_config.router, prefix="/mobile-config", tags=[doc.TAG_MOBILE],
                        dependencies=[client_route_guard({("GET", "/mobile-config/")})])
 

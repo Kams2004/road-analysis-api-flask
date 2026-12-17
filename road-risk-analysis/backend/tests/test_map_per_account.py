@@ -1,6 +1,7 @@
 """Which account sees the Google map: the one an administrator set to it (Users → the account → Map).
-The map follows the account, not the phone; an account cannot give it to itself; the others — and the
-app before sign-in — get the platform default (OpenStreetMap unless the settings say otherwise)."""
+The map follows the account, not the phone; an account cannot give it to itself; the others get the
+platform default (OpenStreetMap unless the settings say otherwise). The app before sign-in is on
+OpenStreetMap, always."""
 from types import SimpleNamespace
 
 import pytest
@@ -45,6 +46,15 @@ async def test_the_map_follows_the_account(who, provider):
     assert ("googleapis" in str(style["sources"]["osm"]["tiles"])) == (provider == "google")
     if provider == "osm":
         assert not any("key=" in u for u in out["tile_urls"])
+
+
+async def test_the_platform_default_is_for_accounts_only(monkeypatch):
+    async def section(db, name):
+        return MapSettings(google_api_key="k", default_provider="google")
+    monkeypatch.setattr(m, "get_section", section)
+    assert (await m.map_config(db=None, principal=account("default")))["provider"] == "google"
+    assert (await m.map_config(db=None, principal=account("osm")))["provider"] == "osm"
+    assert (await m.map_config(db=None, principal=APP_BEFORE_SIGN_IN))["provider"] == "osm"
 
 
 async def test_without_a_key_the_account_set_to_google_sees_openstreetmap(monkeypatch):

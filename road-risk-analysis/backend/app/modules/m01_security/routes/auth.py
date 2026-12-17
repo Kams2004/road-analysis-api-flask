@@ -250,8 +250,10 @@ async def mobile_register(body: MobileRegisterIn, request: Request, db: AsyncSes
                                   "Google could not be reached. Please try again in a moment.")))
 async def google_login(body: GoogleLoginIn, request: Request, db: AsyncSession = Depends(get_db)):
     """Signs in with a Google ID token. An unknown e-mail creates a `mobile` account; an existing
-    account with the same e-mail is linked to the Google identity on first use. MFA applies as for a
-    password sign-in. Audited as `auth.login` / `auth.register` / `auth.google.link`."""
+    account with the same e-mail is linked to the Google identity on first use. When that account was
+    self-registered in the app (its e-mail was never checked), linking removes its password and closes
+    its sessions; a new password can be set with `POST /auth/mobile/password/forgot`. MFA applies as
+    for a password sign-in. Audited as `auth.login` / `auth.register` / `auth.google.link`."""
     cfg: GoogleSigninSettings = await get_section(db, "google_signin")  # type: ignore[assignment]
     if not cfg.configured():
         raise api_error(400, "google_not_configured", "Google sign-in is not configured.")
@@ -292,7 +294,16 @@ async def google_login(body: GoogleLoginIn, request: Request, db: AsyncSession =
         raise _locked_error(user)
     if not user.google_sub:
         user.google_sub = identity["sub"]
-        audit.record(db, request, "auth.google.link", object_type="user", object_id=user.id, actor_label=user.email)
+        # Nobody checks the address typed at an app sign-up, so the password of such an account may
+        # have been chosen by somebody else. Google vouches for the address: from here on its owner
+        # is the only one in. A console account was invited by e-mail and keeps its password.
+        unproven = (user.account_type or AccountType.staff) == AccountType.mobile and user.password_hash is not None
+        if unproven:
+            user.password_hash = None
+            user.password_changed_at = datetime.utcnow()
+            await revoke_sessions(db, user.id)
+        audit.record(db, request, "auth.google.link", object_type="user", object_id=user.id, actor_label=user.email,
+                     details={"password_removed": unproven})
     return await _complete_login(db, request, user, "google")
 
 

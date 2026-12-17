@@ -1,7 +1,8 @@
 """
-GET /map-config — the base map the caller should display. Signed-in users
-get their own preference (RRAP-01-012); the mobile app (API key) and
-anonymous callers get the platform default.
+GET /map-config — the base map the caller should display. A signed-in account
+gets the map an administrator set to it (RRAP-01-012: its own, else the
+platform default); the mobile app before sign-in (API key) and anonymous
+callers always get OpenStreetMap: the Google map comes with an account.
 """
 from typing import Literal, Optional
 
@@ -12,10 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import Principal, api_error, get_principal
 from app.core.config import settings
 from app.core.db.session import get_db
-from app.modules.m03_maps.map_tiles import resolve_tiles, services_for
+from app.modules.m03_maps.map_tiles import resolve_tiles
 from app.core.settings_service import MapSettings, get_section
 
 router = APIRouter()
+
+
+def map_wanted(principal: Principal) -> str:
+    """The map of this caller's account; OpenStreetMap without an account, whatever the platform default."""
+    return principal.user.map_provider.value if principal.user is not None else "osm"
 
 
 class MapConfigOut(BaseModel):
@@ -59,10 +65,11 @@ async def map_config(
         "Default: the language of the settings.")),
     db: AsyncSession = Depends(get_db), principal: Principal = Depends(get_principal),
 ):
-    """Tiles for the caller: a signed-in user gets the map set on their account (RRAP-01-012 — the
-    Google map is given to an account by an administrator, Users → the account → Map), the mobile app
-    before sign-in (API key) and anonymous callers get the platform default (Settings → Platform →
-    Maps). When Google is requested but not configured or unreachable, OpenStreetMap is served with a
+    """Tiles for the caller: a signed-in user gets the map an administrator set to their account
+    (RRAP-01-012: Users → the account → Map, or the platform default of Settings → Platform → Maps when
+    the account says `default`). The mobile app before sign-in (API key) and anonymous callers always
+    get OpenStreetMap. The app asks again while it runs, so a change made in the console reaches the
+    phone by itself. When Google is requested but not configured or unreachable, OpenStreetMap is served with a
     `fallback_reason`.
 
     An account on the Google map also gets the live traffic layer, the satellite view and the Google
@@ -71,13 +78,8 @@ async def map_config(
     if settings.AUTH_ENFORCED and principal.kind == "anonymous":
         raise api_error(401, "not_authenticated", "Please sign in.")
     cfg: MapSettings = await get_section(db, "maps")  # type: ignore[assignment]
-    pref = principal.user.map_provider.value if principal.user is not None else None
+    pref = map_wanted(principal)
     tiles = await resolve_tiles(cfg, pref, lang if isinstance(lang, str) else None)
-    if principal.user is None:
-        # The app before sign-in may be shown the platform's Google map: its routes are Google's too, to lie
-        # on the roads drawn there. Search and place names are for accounts only.
-        tiles.services = {**services_for(cfg, False),
-                          "routes": services_for(cfg, tiles.provider == "google" and principal.kind == "client")["routes"]}
     return {**tiles.as_dict(), "google_configured": bool(cfg.google_api_key)}
 
 
@@ -93,7 +95,7 @@ async def map_style(db: AsyncSession = Depends(get_db), principal: Principal = D
     if settings.AUTH_ENFORCED and principal.kind == "anonymous":
         raise api_error(401, "not_authenticated", "Please sign in.")
     cfg: MapSettings = await get_section(db, "maps")  # type: ignore[assignment]
-    pref = principal.user.map_provider.value if principal.user is not None else None
+    pref = map_wanted(principal)
     tiles = (await resolve_tiles(cfg, pref)).as_dict()
     return {
         "version": 8,

@@ -527,7 +527,7 @@
           "Authentication"
         ],
         "summary": "Sign in with Google",
-        "description": "Signs in with a Google ID token. An unknown e-mail creates a `mobile` account; an existing\naccount with the same e-mail is linked to the Google identity on first use. MFA applies as for a\npassword sign-in. Audited as `auth.login` / `auth.register` / `auth.google.link`.\n\n---\n**Authentication:** None — public endpoint (also reachable with an API key).",
+        "description": "Signs in with a Google ID token. An unknown e-mail creates a `mobile` account; an existing\naccount with the same e-mail is linked to the Google identity on first use. When that account was\nself-registered in the app (its e-mail was never checked), linking removes its password and closes\nits sessions; a new password can be set with `POST /auth/mobile/password/forgot`. MFA applies as\nfor a password sign-in. Audited as `auth.login` / `auth.register` / `auth.google.link`.\n\n---\n**Authentication:** None — public endpoint (also reachable with an API key).",
         "operationId": "google_login",
         "requestBody": {
           "content": {
@@ -5452,7 +5452,7 @@
           "Map configuration"
         ],
         "summary": "Get the base map to display",
-        "description": "Tiles for the caller: a signed-in user gets the map set on their account (RRAP-01-012 — the\nGoogle map is given to an account by an administrator, Users → the account → Map), the mobile app\nbefore sign-in (API key) and anonymous callers get the platform default (Settings → Platform →\nMaps). When Google is requested but not configured or unreachable, OpenStreetMap is served with a\n`fallback_reason`.\n\nAn account on the Google map also gets the live traffic layer, the satellite view and the Google\nservices (`services`): search, place names and routes with traffic. Each is an API of the key's\nCloud project; one that is not enabled is answered by the OpenStreetMap service instead.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
+        "description": "Tiles for the caller: a signed-in user gets the map an administrator set to their account\n(RRAP-01-012: Users → the account → Map, or the platform default of Settings → Platform → Maps when\nthe account says `default`). The mobile app before sign-in (API key) and anonymous callers always\nget OpenStreetMap. The app asks again while it runs, so a change made in the console reaches the\nphone by itself. When Google is requested but not configured or unreachable, OpenStreetMap is served with a\n`fallback_reason`.\n\nAn account on the Google map also gets the live traffic layer, the satellite view and the Google\nservices (`services`): search, place names and routes with traffic. Each is an API of the key's\nCloud project; one that is not enabled is answered by the OpenStreetMap service instead.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
         "operationId": "map_config",
         "parameters": [
           {
@@ -6208,7 +6208,7 @@
           "Map configuration"
         ],
         "summary": "Get driving routes with live traffic",
-        "description": "Driving routes computed by Google Routes with the traffic of the moment: travel time, time lost\nin traffic, slow stretches and the manoeuvres, in the form the app already reads from OSRM.\n\nOnly for an account on the Google map, and for the app before sign-in when the platform's map is\nGoogle (then without the traffic: `delay_s` 0, `traffic` empty). On any refusal (`409`, `503`) the app computes the route\nas it does for the other accounts (OSRM); travel times then come without traffic.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
+        "description": "Driving routes computed by Google Routes with the traffic of the moment: travel time, time lost\nin traffic, slow stretches and the manoeuvres, in the form the app already reads from OSRM.\n\nOnly for an account on the Google map. On any refusal (`409`, `503`) the app computes the route as it\ndoes for the other accounts and before sign-in (OSRM); travel times then come without traffic.\n\n---\n**Authentication:** A signed-in user (Bearer) or an API key. Anonymous calls are accepted only when `AUTH_ENFORCED=false`.",
         "operationId": "route",
         "parameters": [
           {
@@ -6444,6 +6444,948 @@
           }
         ],
         "x-api-key": true
+      }
+    },
+    "/trips/shared": {
+      "post": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Share a recorded route by a link",
+        "description": "Makes a link anyone can open for 30 days. It shows the route on a map, its length, its\nduration and when it was driven — not who drove it.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`).",
+        "operationId": "share",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharedTripIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedLinkOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `too_many_links`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "too_many_links": {
+                    "summary": "too_many_links",
+                    "value": {
+                      "detail": {
+                        "code": "too_many_links",
+                        "message": "Too many routes are shared at the same time."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-api-key": false
+      }
+    },
+    "/trips/shared/{token}": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Get a shared route",
+        "description": "The route behind a link, without signing in. `404` once it has ended or its owner stopped it.\n\n---\n**Authentication:** None — public endpoint.",
+        "operationId": "shared",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedTripOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `trip_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "trip_not_found": {
+                    "summary": "trip_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "trip_not_found",
+                        "message": "This link does not exist or is no longer shared."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-api-key": false
+      },
+      "delete": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Stop sharing a route",
+        "description": "The link stops at once. Only for the account that made it.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`).",
+        "operationId": "stop",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `trip_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "trip_not_found": {
+                    "summary": "trip_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "trip_not_found",
+                        "message": "This link does not exist or is no longer shared."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-api-key": false
+      }
+    },
+    "/speed-sections/": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "List the speed limits registered by road section",
+        "description": "Every section in use, for the mobile app to keep: it then knows the limit of these roads without a\nnetwork. Ask again with `If-None-Match`: `304` while nothing changed.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`) **or** API key (`X-API-Key`).  \n**Permission:** `detections:view`",
+        "operationId": "list_speed_sections",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectionsOut"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not changed since the `ETag` sent in `If-None-Match`."
+          },
+          "401": {
+            "description": "Not authenticated — `invalid_api_key`, `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks detections:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "detections",
+                        "action": "view"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-permission": "detections:view",
+        "x-api-key": true
+      }
+    },
+    "/speed-sections/{section_id}/reports": {
+      "post": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Report a wrong speed limit",
+        "description": "A driver on the section says its limit is not the one of the road. Counted once per phone and shown in\nthe console; the limit stays in use until a person switches it off. The position is checked, not kept.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`) **or** API key (`X-API-Key`).  \n**Permission:** `detections:add`",
+        "operationId": "report_speed_section",
+        "parameters": [
+          {
+            "name": "section_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Section Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__modules__m03_maps__routes__speed_sections__ReportIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated — `invalid_api_key`, `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks detections:add",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "detections",
+                        "action": "add"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `section_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "section_not_found": {
+                    "summary": "section_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "section_not_found",
+                        "message": "This road section does not exist."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity — `too_far`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "too_far": {
+                    "summary": "too_far",
+                    "value": {
+                      "detail": {
+                        "code": "too_far",
+                        "message": "You are too far from this road section."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-permission": "detections:add",
+        "x-api-key": true
+      }
+    },
+    "/speed-sections/review": {
+      "get": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Compare the registered limits with our signs",
+        "description": "Every section of the source with the speed-limit signs our reviewers accepted on it. `different` needs a\nperson: until then the app follows the sign, then the section.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `detections:view`",
+        "operationId": "review_speed_sections",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks detections:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "detections",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "detections:view",
+        "x-api-key": false
+      }
+    },
+    "/speed-sections/{section_id}": {
+      "patch": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Switch a registered limit on or off",
+        "description": "Off: the phones drop it at their next check of the list. It stays off when the source is read again.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `detections:edit`",
+        "operationId": "switch_speed_section",
+        "parameters": [
+          {
+            "name": "section_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Section Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks detections:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "detections",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `section_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "section_not_found": {
+                    "summary": "section_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "section_not_found",
+                        "message": "This road section does not exist."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "detections:edit",
+        "x-api-key": false
+      }
+    },
+    "/speed-sections/sync": {
+      "post": {
+        "tags": [
+          "Map configuration"
+        ],
+        "summary": "Read the registered limits again",
+        "description": "Reads the source at once instead of waiting for the daily reading. When it does not answer, the copy in\nuse does not change.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `detections:edit`",
+        "operationId": "sync_speed_sections",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks detections:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "detections",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `no_source`, `sync_running`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "no_source": {
+                    "summary": "no_source",
+                    "value": {
+                      "detail": {
+                        "code": "no_source",
+                        "message": "No source of speed limits is set."
+                      }
+                    }
+                  },
+                  "sync_running": {
+                    "summary": "sync_running",
+                    "value": {
+                      "detail": {
+                        "code": "sync_running",
+                        "message": "The list is being read already."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failed — `source_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "source_unavailable": {
+                    "summary": "source_unavailable",
+                    "value": {
+                      "detail": {
+                        "code": "source_unavailable",
+                        "message": "The source did not answer as expected."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "detections:edit",
+        "x-api-key": false
       }
     },
     "/mobile-config/": {
@@ -36506,7 +37448,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReportIn"
+                "$ref": "#/components/schemas/app__modules__m14_reports__routes__reports__ReportIn"
               }
             }
           }
@@ -36950,7 +37892,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReportIn"
+                "$ref": "#/components/schemas/app__modules__m14_reports__routes__reports__ReportIn"
               }
             }
           },
@@ -53853,7 +54795,7 @@
         "properties": {
           "sections": {
             "items": {
-              "$ref": "#/components/schemas/SectionOut"
+              "$ref": "#/components/schemas/app__modules__m14_reports__routes__reports__SectionOut"
             },
             "type": "array",
             "title": "Sections",
@@ -57393,187 +58335,6 @@
         "title": "ReopenIn",
         "description": "Why a final decision is reversed (mandatory, non-blank)."
       },
-      "ReportIn": {
-        "properties": {
-          "report_type": {
-            "type": "string",
-            "enum": [
-              "hazards",
-              "community",
-              "historical",
-              "driver_behaviour",
-              "collision"
-            ],
-            "title": "Report Type",
-            "description": "`hazards` (AI hazards), `community` (community reports), `historical` (historical risk), `driver_behaviour` (exception patterns — anonymous statistics, no driver or vehicle) or `collision` (collision prevention).",
-            "examples": [
-              "hazards"
-            ]
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 160
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title",
-            "description": "Custom title (default: the report type)."
-          },
-          "period": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Period",
-            "description": "`7d`, `30d`, `90d`, `12m` or `all`. Ignored with dates.",
-            "default": "all"
-          },
-          "date_from": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date From",
-            "description": "First day (inclusive, UTC)."
-          },
-          "date_to": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date To",
-            "description": "Last day (inclusive, UTC)."
-          },
-          "types": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Types",
-            "description": "Only these types (empty = all): hazard types (`pothole`, `parked_vehicle`, `traffic_sign`, `speed_bump` …), community report types or historical / exception event types — see `GET /reports/types`.",
-            "default": [],
-            "examples": [
-              [
-                "pothole"
-              ]
-            ]
-          },
-          "statuses": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Statuses",
-            "description": "Hazards: `active` / `resolved`; community reports: `actif` / `annule` / `rejete` (empty = all).",
-            "default": []
-          },
-          "zone_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Zone Id",
-            "description": "Only inside this cluster zone (`GET /reports/options`)."
-          },
-          "town": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Town",
-            "description": "Only hazards / community reports whose location mentions this town or locality."
-          },
-          "path": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PathIn"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Only items within `corridor_m` of this path, in path order."
-          },
-          "corridor_m": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 5000.0,
-                "minimum": 5.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Corridor M",
-            "description": "Corridor half-width around the path, metres (default: settings `mobile.route_corridor_m`)."
-          },
-          "include_images": {
-            "type": "boolean",
-            "title": "Include Images",
-            "description": "Embed image previews (whole picture, never cropped).",
-            "default": true
-          },
-          "max_images": {
-            "type": "integer",
-            "maximum": 300.0,
-            "minimum": 0.0,
-            "title": "Max Images",
-            "description": "At most this many previews.",
-            "default": 60
-          },
-          "language": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "en",
-                  "fr",
-                  "es"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Language",
-            "description": "Report language (default: yours)."
-          }
-        },
-        "type": "object",
-        "required": [
-          "report_type"
-        ],
-        "title": "ReportIn",
-        "description": "What to put in the report."
-      },
       "ReportListOut": {
         "properties": {
           "total": {
@@ -58228,6 +58989,158 @@
         ],
         "title": "ReviewIn",
         "description": "Legacy body of PATCH /detections/{id}/review (validated | rejected)."
+      },
+      "ReviewOut": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "A source is set (`SPEED_SECTIONS_URL`)."
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewSectionOut"
+            },
+            "type": "array",
+            "title": "Sections"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "sections"
+        ],
+        "title": "ReviewOut"
+      },
+      "ReviewSectionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "examples": [
+              "15"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Ndogpassi III → Douala III"
+            ]
+          },
+          "limit_kmh": {
+            "type": "integer",
+            "title": "Limit Kmh",
+            "description": "The limit to show.",
+            "examples": [
+              50
+            ]
+          },
+          "alert_above_kmh": {
+            "type": "integer",
+            "title": "Alert Above Kmh",
+            "description": "No alarm up to this speed: the limit, plus the tolerance registered with it.",
+            "examples": [
+              55
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "both",
+              "forward",
+              "backward"
+            ],
+            "title": "Direction",
+            "description": "Direction of travel it applies to: along the path, against it, or both."
+          },
+          "polyline": {
+            "type": "string",
+            "title": "Polyline",
+            "description": "Path, encoded polyline (precision 5: latitude, longitude)."
+          },
+          "length_m": {
+            "type": "number",
+            "title": "Length M"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "False: switched off in the console, the app does not use it."
+          },
+          "enabled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled By",
+            "description": "Who switched it last."
+          },
+          "enabled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "same",
+              "different",
+              "none"
+            ],
+            "title": "Status",
+            "description": "Our accepted signs on it: one with the same limit, only other limits, or none."
+          },
+          "signs": {
+            "items": {
+              "$ref": "#/components/schemas/SignOut"
+            },
+            "type": "array",
+            "title": "Signs",
+            "description": "Those signs, nearest the entrance first."
+          },
+          "reports": {
+            "type": "integer",
+            "title": "Reports",
+            "description": "Phones whose driver said the limit is wrong."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "limit_kmh",
+          "alert_above_kmh",
+          "direction",
+          "polyline",
+          "length_m",
+          "enabled",
+          "status",
+          "signs",
+          "reports"
+        ],
+        "title": "ReviewSectionOut"
       },
       "ReviewStatus": {
         "type": "string",
@@ -59355,26 +60268,30 @@
         "title": "SavedFolder",
         "description": "A folder bookmarked in the browser — reopened in one click (e.g. a OneDrive folder shared\nby someone else, first opened from its link)."
       },
-      "SectionOut": {
+      "SectionsOut": {
         "properties": {
-          "id": {
+          "version": {
             "type": "string",
-            "title": "Id",
-            "description": "Section id."
+            "title": "Version",
+            "description": "Changes with the content; also the `ETag`.",
+            "examples": [
+              "5f0c2b7e91d3a466"
+            ]
           },
-          "name": {
-            "type": "string",
-            "title": "Name",
-            "description": "Name."
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/app__modules__m03_maps__routes__speed_sections__SectionOut"
+            },
+            "type": "array",
+            "title": "Sections"
           }
         },
         "type": "object",
         "required": [
-          "id",
-          "name"
+          "version",
+          "sections"
         ],
-        "title": "SectionOut",
-        "description": "A predefined road section."
+        "title": "SectionsOut"
       },
       "SegmentEnd": {
         "properties": {
@@ -60045,6 +60962,169 @@
         "type": "object",
         "title": "SftpPatch",
         "description": "Edit an SFTP server: only the fields sent change (`password` empty / absent = keep the saved\none). Changing the host or the port forgets the trusted host key (trusted again at the next\nconnection)."
+      },
+      "SharedLinkOut": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token",
+            "description": "Secret of the link."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Page to send.",
+            "examples": [
+              "https://roadrisk.camtrack.net/parcours/Zk3…"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "The link stops then (UTC)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "url",
+          "expires_at"
+        ],
+        "title": "SharedLinkOut"
+      },
+      "SharedTripIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "examples": [
+              "Douala – Bafoussam"
+            ]
+          },
+          "polyline": {
+            "type": "string",
+            "maxLength": 200000,
+            "minLength": 4,
+            "title": "Polyline",
+            "description": "Path as an encoded polyline (precision 5: latitude, longitude)."
+          },
+          "distance_m": {
+            "type": "integer",
+            "maximum": 20000000.0,
+            "minimum": 1.0,
+            "title": "Distance M",
+            "examples": [
+              12400
+            ]
+          },
+          "duration_s": {
+            "type": "integer",
+            "maximum": 2592000.0,
+            "minimum": 1.0,
+            "title": "Duration S",
+            "examples": [
+              1500
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At",
+            "description": "When the recording started (ISO 8601)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "polyline",
+          "distance_m",
+          "duration_s",
+          "started_at"
+        ],
+        "title": "SharedTripIn",
+        "description": "A recorded route to share."
+      },
+      "SharedTripOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "polyline": {
+            "type": "string",
+            "title": "Polyline",
+            "description": "Encoded polyline, precision 5."
+          },
+          "distance_m": {
+            "type": "integer",
+            "title": "Distance M"
+          },
+          "duration_s": {
+            "type": "integer",
+            "title": "Duration S"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At",
+            "description": "UTC."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "UTC."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "polyline",
+          "distance_m",
+          "duration_s",
+          "started_at",
+          "expires_at"
+        ],
+        "title": "SharedTripOut",
+        "description": "What the link shows."
+      },
+      "SignOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Detection id."
+          },
+          "limit_kmh": {
+            "type": "integer",
+            "title": "Limit Kmh"
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          },
+          "after_m": {
+            "type": "integer",
+            "title": "After M",
+            "description": "Metres after the entrance of the section (negative: before it)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "limit_kmh",
+          "latitude",
+          "longitude",
+          "after_m"
+        ],
+        "title": "SignOut"
       },
       "SignalementDetailOut": {
         "properties": {
@@ -62059,6 +63139,94 @@
         ],
         "title": "StreamTestOut",
         "description": "Result of a connection test. On success `width`/`height` are present, on failure `error`."
+      },
+      "SwitchIn": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "False: the app stops using this section."
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "SwitchIn"
+      },
+      "SyncOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
+          "removed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed"
+          }
+        },
+        "type": "object",
+        "title": "SyncOut",
+        "description": "The last reading of the source."
       },
       "SyncQueuedOut": {
         "properties": {
@@ -65935,6 +67103,97 @@
         "title": "StatsOut",
         "description": "All-time detection and job counters."
       },
+      "app__modules__m03_maps__routes__speed_sections__ReportIn": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Device Id",
+            "description": "The app's own id: one report per phone."
+          },
+          "latitude": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitude"
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id",
+          "latitude",
+          "longitude"
+        ],
+        "title": "ReportIn",
+        "description": "Where the driver is when they say the limit is wrong."
+      },
+      "app__modules__m03_maps__routes__speed_sections__SectionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "examples": [
+              "15"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Ndogpassi III → Douala III"
+            ]
+          },
+          "limit_kmh": {
+            "type": "integer",
+            "title": "Limit Kmh",
+            "description": "The limit to show.",
+            "examples": [
+              50
+            ]
+          },
+          "alert_above_kmh": {
+            "type": "integer",
+            "title": "Alert Above Kmh",
+            "description": "No alarm up to this speed: the limit, plus the tolerance registered with it.",
+            "examples": [
+              55
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "both",
+              "forward",
+              "backward"
+            ],
+            "title": "Direction",
+            "description": "Direction of travel it applies to: along the path, against it, or both."
+          },
+          "polyline": {
+            "type": "string",
+            "title": "Polyline",
+            "description": "Path, encoded polyline (precision 5: latitude, longitude)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "limit_kmh",
+          "alert_above_kmh",
+          "direction",
+          "polyline"
+        ],
+        "title": "SectionOut",
+        "description": "A road section with a registered speed limit."
+      },
       "app__modules__m05_ai_detection__routes__ai_models__StatsOut": {
         "properties": {
           "generated_at": {
@@ -66702,6 +67961,208 @@
         ],
         "title": "ZoneOut",
         "description": "A place where exceptions concentrate (grid cell of `zone_cell_size_m`)."
+      },
+      "app__modules__m14_reports__routes__reports__ReportIn": {
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "enum": [
+              "hazards",
+              "community",
+              "historical",
+              "driver_behaviour",
+              "collision"
+            ],
+            "title": "Report Type",
+            "description": "`hazards` (AI hazards), `community` (community reports), `historical` (historical risk), `driver_behaviour` (exception patterns — anonymous statistics, no driver or vehicle) or `collision` (collision prevention).",
+            "examples": [
+              "hazards"
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "Custom title (default: the report type)."
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period",
+            "description": "`7d`, `30d`, `90d`, `12m` or `all`. Ignored with dates.",
+            "default": "all"
+          },
+          "date_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From",
+            "description": "First day (inclusive, UTC)."
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date To",
+            "description": "Last day (inclusive, UTC)."
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Types",
+            "description": "Only these types (empty = all): hazard types (`pothole`, `parked_vehicle`, `traffic_sign`, `speed_bump` …), community report types or historical / exception event types — see `GET /reports/types`.",
+            "default": [],
+            "examples": [
+              [
+                "pothole"
+              ]
+            ]
+          },
+          "statuses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Statuses",
+            "description": "Hazards: `active` / `resolved`; community reports: `actif` / `annule` / `rejete` (empty = all).",
+            "default": []
+          },
+          "zone_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone Id",
+            "description": "Only inside this cluster zone (`GET /reports/options`)."
+          },
+          "town": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Town",
+            "description": "Only hazards / community reports whose location mentions this town or locality."
+          },
+          "path": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PathIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only items within `corridor_m` of this path, in path order."
+          },
+          "corridor_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 5000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridor M",
+            "description": "Corridor half-width around the path, metres (default: settings `mobile.route_corridor_m`)."
+          },
+          "include_images": {
+            "type": "boolean",
+            "title": "Include Images",
+            "description": "Embed image previews (whole picture, never cropped).",
+            "default": true
+          },
+          "max_images": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 0.0,
+            "title": "Max Images",
+            "description": "At most this many previews.",
+            "default": 60
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "en",
+                  "fr",
+                  "es"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Report language (default: yours)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_type"
+        ],
+        "title": "ReportIn",
+        "description": "What to put in the report."
+      },
+      "app__modules__m14_reports__routes__reports__SectionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Section id."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SectionOut",
+        "description": "A predefined road section."
       },
       "ErrorDetail": {
         "additionalProperties": true,

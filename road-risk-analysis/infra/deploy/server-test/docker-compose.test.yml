@@ -32,6 +32,7 @@ x-api-env: &api-env
   HISTORICAL_YMANE_SYNC_ENABLED: "false"
   TEMP_DIR: /tmp/road_analysis
   WEB_BASE_URL: ${WEB_URL}
+  SPEED_SECTIONS_URL: ${SPEED_SECTIONS_URL:-}      # speed limits registered by hand: address of the list; empty = none
   MEDIA_PUBLIC_URL: ${MEDIA_URL:-}               # image links of the PDF reports: the public media port
   CLOUD_OAUTH_BASE_URL: http://localhost:3000
   OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}

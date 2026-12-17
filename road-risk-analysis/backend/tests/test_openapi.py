@@ -28,6 +28,7 @@ PUBLIC = {
     ("post", "/auth/password/forgot"),
     ("post", "/auth/password/reset/check"),
     ("post", "/auth/password/reset"),
+    ("get", "/trips/shared/{token}"),      # the link is the secret
 }
 
 

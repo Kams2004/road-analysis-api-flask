@@ -12,29 +12,25 @@ by Google Places, Geocoding and Routes; every other account, and any request
 Google cannot answer (API not enabled on the key's project, quota, outage),
 by the OpenStreetMap services — the answer says which (`provider`).
 
-The app before sign-in (API key, no account) gets the routes too when the
-platform's map is Google: it draws them on Google's tiles, where a route of
-another provider does not follow the roads. Without the traffic (the lowest
-price), and within a budget per address and per day for all guests.
+All of them are for signed-in accounts: the app before sign-in is on
+OpenStreetMap and computes its routes there.
 
 The Google key stays on the server. Each account has a per-minute budget on
 these routes (they are billed by Google per request).
 """
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Principal, api_error, get_principal
 from app.api.openapi import err, errors
 from app.core import rate_limit
-from app.core.audit import client_ip
 from app.core.config import settings
 from app.core.db.session import get_db
 from app.core.settings_service import MapSettings, get_cached
 from app.modules.m03_maps import google_maps
-from app.modules.m03_maps.map_tiles import wants_google
 from app.modules.m03_maps.routes.route_sections import (
     PlaceOut, name_of_position, on_google, place_position, search_places,
 )
@@ -43,9 +39,6 @@ router = APIRouter()
 
 # requests per minute and per account
 _BUDGET = {"search": 90, "place": 30, "reverse": 60, "route": 20}
-# routes of the app before sign-in: per minute and per address, then per day for all of them together
-GUEST_ROUTES_PER_MIN = 20
-GUEST_ROUTES_PER_DAY = 500
 
 _SIGN_IN = err(401, "not_authenticated", "Please sign in.")
 _RATE = err(429, "rate_limited", "Too many requests. Please wait a minute and try again.")
@@ -63,17 +56,11 @@ map_user.openapi_access = {"kind": "user"}  # type: ignore[attr-defined]
 
 
 async def route_caller(principal: Principal = Depends(get_principal)) -> Principal:
-    """A signed-in account, or the mobile app before sign-in."""
+    """A signed-in account. The app before sign-in is told that these routes come with the Google map
+    (409, as an account on OpenStreetMap) rather than to sign in: versions up to 1.1.15 ask for them."""
     if principal.user is None and principal.kind != "client" and settings.AUTH_ENFORCED:
         raise api_error(401, "not_authenticated", "Please sign in.")
     return principal
-
-
-async def _spend_guest(request: Optional[Request]) -> None:
-    if not await rate_limit.allow(f"maps:route:guest:{client_ip(request) or 'unknown'}", GUEST_ROUTES_PER_MIN, 60):
-        raise api_error(429, "rate_limited", "Too many requests. Please wait a minute and try again.")
-    if not await rate_limit.allow("maps:route:guests:day", GUEST_ROUTES_PER_DAY, 86_400):
-        raise api_error(503, "google_unavailable", "Google Routes does not answer.", reason="guest_budget")
 
 
 async def _spend(principal: Principal, what: str) -> None:
@@ -234,7 +221,6 @@ async def route(
         "Direction the vehicle is moving, degrees (0 = north): the route starts that way (re-routing "
         "while driving — no U-turn on the spot).")),
     alternatives: bool = Query(True, description="Also return alternative routes (up to 3 in total)."),
-    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(route_caller),
 ):
@@ -242,26 +228,20 @@ async def route(
     Driving routes computed by Google Routes with the traffic of the moment: travel time, time lost
     in traffic, slow stretches and the manoeuvres, in the form the app already reads from OSRM.
 
-    Only for an account on the Google map, and for the app before sign-in when the platform's map is
-    Google (then without the traffic: `delay_s` 0, `traffic` empty). On any refusal (`409`, `503`) the app computes the route
-    as it does for the other accounts (OSRM); travel times then come without traffic.
+    Only for an account on the Google map. On any refusal (`409`, `503`) the app computes the route as it
+    does for the other accounts and before sign-in (OSRM); travel times then come without traffic.
     """
-    guest = principal.user is None
-    if not guest:
-        await _spend(principal, "route")
+    await _spend(principal, "route")
     origin, destination = _point(from_, "from"), _point(to, "to")
     cfg: MapSettings = await get_cached(db, "maps")  # type: ignore[assignment]
-    if not (wants_google(cfg, None) if guest else on_google(cfg, principal)):
+    if not on_google(cfg, principal):
         raise api_error(409, "google_map_only", "Routes with traffic come with the Google map.")
     key = cfg.google_api_key
     if not google_maps.available(key, "routes"):
         raise api_error(503, "google_unavailable", "Google Routes does not answer.",
                         reason=google_maps.down_reason(key, "routes"))
-    if guest:
-        await _spend_guest(request)
     try:
-        found = await google_maps.routes(key, origin, destination, heading=heading, alternatives=alternatives,
-                                         traffic=not guest)
+        found = await google_maps.routes(key, origin, destination, heading=heading, alternatives=alternatives)
     except google_maps.GoogleUnavailable as exc:
         raise api_error(503, "google_unavailable", "Google Routes does not answer.", reason=exc.reason)
     if not found:

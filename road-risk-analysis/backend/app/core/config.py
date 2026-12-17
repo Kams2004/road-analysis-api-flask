@@ -343,6 +343,12 @@ class Settings(BaseSettings):
     # by too many attempts.
     HISTORICAL_YMANE_SYNC_MAX_CONSECUTIVE_FAILURES: int = 2
 
+    # Road sections with a speed limit registered by hand in the fleet's driver app
+    # (app/modules/m03_maps/speed_sections.py): address of the list, "" = no source, nothing is fetched.
+    # A copy is kept here; it is read again every SPEED_SECTIONS_SYNC_HOURS.
+    SPEED_SECTIONS_URL: str = ""
+    SPEED_SECTIONS_SYNC_HOURS: float = 24.0
+
     # ── Platform security / users (Module 1) ───────────────────────────────
     # Master switch. When False every route stays open exactly as before
     # (used by docker-compose.demo.yml so the simulator and an unconfigured

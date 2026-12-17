@@ -39,6 +39,7 @@ x-api-env: &api-env
   WEB_BASE_URL: ${WEB_URL}                       # e-mail / report links (deploy.sh)
   MEDIA_PUBLIC_URL: ${MEDIA_URL:-}               # image links of the PDF reports: the public media host (deploy.sh)
   CLOUD_OAUTH_BASE_URL: ${CLOUD_OAUTH_BASE_URL}  # Google / Microsoft sign-in return address (deploy.sh)
+  SPEED_SECTIONS_URL: ${SPEED_SECTIONS_URL:-}      # speed limits registered by hand: address of the list; empty = none
   OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}     # AI threads per video job (one job per worker process)
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}  # shown by GET /jobs/capacity ("Worker slots")
 

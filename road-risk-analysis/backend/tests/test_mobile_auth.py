@@ -353,6 +353,57 @@ async def test_google_sign_in(api, monkeypatch):
 
 
 @db_only
+async def test_google_link_shuts_out_whoever_registered_the_address(api, monkeypatch):
+    """The app never checks the e-mail typed at sign-up: the Google owner of the address takes over."""
+    from app.core.db.session import AsyncSessionLocal
+    from app.core.security import hash_password
+    from app.modules.m01_security.models.user import AccountType, User, UserStatus
+    from sqlalchemy import select
+
+    await _set_google(True)
+    email = _email()
+    identity = {"sub": uuid.uuid4().hex, "email": email, "name": "Owner"}
+
+    async def fake_verify(cfg, id_token, client=None):
+        return identity
+
+    monkeypatch.setattr(gs, "verify_id_token", fake_verify)
+
+    async def password_login(who):
+        return await api.post("/auth/mobile/login", json={"identifier": who, "password": PASSWORD}, headers=api.key)
+
+    r = await api.post("/auth/mobile/register", headers=api.key,
+                       json={"full_name": "Somebody", "email": email, "password": PASSWORD})
+    assert r.status_code == 201, r.text
+    squatter = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert (await api.get("/auth/me", headers=squatter)).status_code == 200
+
+    r = await api.post("/auth/google", json={"id_token": "good"}, headers=api.key)
+    assert r.status_code == 200, r.text
+    owner = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert (await api.get("/auth/me", headers=owner)).status_code == 200
+    assert (await api.get("/auth/me", headers=squatter)).status_code == 401
+    assert (await password_login(email)).status_code == 401
+
+    # later Google sign-ins close nothing
+    assert (await api.post("/auth/google", json={"id_token": "good"}, headers=api.key)).status_code == 200
+    assert (await api.get("/auth/me", headers=owner)).status_code == 200
+
+    # a console account was invited by e-mail: it keeps its password
+    staff = _email()
+    async with AsyncSessionLocal() as db:
+        db.add(User(email=staff, full_name="Staff", account_type=AccountType.staff, status=UserStatus.active,
+                    password_hash=hash_password(PASSWORD), roles=[]))
+        await db.commit()
+    identity = {"sub": uuid.uuid4().hex, "email": staff, "name": "Staff"}
+    assert (await api.post("/auth/google", json={"id_token": "good"}, headers=api.key)).status_code == 200
+    async with AsyncSessionLocal() as db:
+        u = (await db.execute(select(User).where(User.email == staff))).scalar_one()
+        assert u.google_sub == identity["sub"] and u.password_hash is not None
+    await _set_google(False)
+
+
+@db_only
 async def test_auth_events_are_audited(api):
     from app.core.db.session import AsyncSessionLocal
     from app.modules.m13_admin.models.audit_log import AuditLog
