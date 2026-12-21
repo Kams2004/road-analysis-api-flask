@@ -55,3 +55,18 @@ async def test_the_platform_redirects_nothing():
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         for path in ("/health", "/health/", "/auth/me", "/auth/me/"):
             assert (await c.get(path)).status_code != 307
+
+
+async def test_the_raw_path_is_kept():
+    """The web server reads it after the answer, to write its log."""
+    app = FastAPI()
+    scopes = []
+
+    @app.get("/places/{name}/")
+    async def place(name: str, request: Request):
+        scopes.append(request.scope)
+        return name
+    slashes.install(app)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        assert (await c.get("/places/Edéa")).json() == "Edéa"
+    assert scopes[0]["raw_path"] == b"/places/Ed%C3%A9a/"

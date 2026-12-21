@@ -6,6 +6,8 @@ console (whose proxy ends all addresses with a slash) was made twice, its body s
 serves the declared route at once instead. The path seen by the rate limits and the audit trail is
 the one the caller sent, as before.
 """
+from urllib.parse import quote
+
 from fastapi import FastAPI
 
 _TRIED = "rr.other_slash"
@@ -23,7 +25,8 @@ def install(app: FastAPI) -> None:
             return
         scope[_TRIED] = True
         scope["path"] = path.rstrip("/") or "/" if path.endswith("/") else path + "/"
-        scope.pop("raw_path", None)
+        # kept in step, never removed: recent versions of uvicorn read it to write their log
+        scope["raw_path"] = quote(scope["path"]).encode("ascii")
         await router(scope, receive, send)
 
     router.default = other_slash

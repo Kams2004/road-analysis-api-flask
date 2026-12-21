@@ -17,9 +17,10 @@ from app.core.db.session import get_db
 from app.modules.m01_security.models.user import Role, User, UserRole, UserStatus
 from app.modules.m01_security.schemas import (
     AdminPasswordIn, AdminPasswordOut, MessageOut, UserCreateIn, UserCreateOut,
-    UserListOut, UserOut, UserUpdateIn,
+    LegalStatus, UserListOut, UserOut, UserUpdateIn, legal_out,
 )
 from app.core import audit
+from app.modules.m01_security import legal_service
 from app.modules.m01_security.auth_service import (
     active_admin_count, issue_reset_link, revoke_sessions, security_settings, user_out,
 )
@@ -108,6 +109,8 @@ async def list_users(
     role_id: str | None = Query(None, description="Only holders of this role."),
     account_type: Literal["staff", "mobile"] | None = Query(
         None, description="`staff` (created by an administrator) or `mobile` (self-registered from the app)."),
+    legal: LegalStatus | None = Query(
+        None, description="Legal texts of the mobile app: `accepted`, `outdated`, `withdrawn` or `none`."),
     skip: int = Query(0, ge=0, description="Offset of the page."),
     limit: int = Query(50, ge=1, le=200, description="Page size (max 200)."),
     db: AsyncSession = Depends(get_db),
@@ -125,15 +128,22 @@ async def list_users(
         q = q.where(User.id.in_(select(UserRole.user_id).where(UserRole.role_id == role_id)))
     if account_type:
         q = q.where(User.account_type == account_type)
+    if legal:
+        done = legal_service.subjects(per_account=True)
+        q = q.where(User.id.not_in(select(done.c.user_id)) if legal == "none"
+                    else User.id.in_(select(done.c.user_id).where(done.c.status == legal)))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
     rows = (await db.execute(q.order_by(User.full_name, User.id).offset(skip).limit(limit))).scalars().all()
-    return UserListOut(total=total, items=[user_out(u) for u in rows])
+    texts = await legal_service.summaries_of_users(db, [u.id for u in rows])
+    return UserListOut(total=total, items=[user_out(u).model_copy(update={"legal": legal_out(texts[u.id])}) for u in rows])
 
 
 @router.get("/{user_id}", response_model=UserOut, summary="Get a user", responses=errors(_E_404))
 async def get_user(user_id: str, db: AsyncSession = Depends(get_db),
                    _: Principal = Depends(require("users", "view"))):
-    return user_out(await _get_user(db, user_id))
+    user = await _get_user(db, user_id)
+    texts = await legal_service.summaries_of_users(db, [user.id])
+    return user_out(user).model_copy(update={"legal": legal_out(texts[user.id])})
 
 
 @router.post("/", response_model=UserCreateOut, status_code=201, summary="Create a user",

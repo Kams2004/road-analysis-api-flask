@@ -42,6 +42,7 @@ DOCS_URL = "https://github.com/Kams2004/road-analysis-api-flask/blob/main/road-r
 TAG_HEALTH = "Health"
 TAG_AUTH = "Authentication"
 TAG_USERS = "Users"
+TAG_LEGAL = "Legal texts"
 TAG_ROLES = "Roles & permissions"
 TAG_API_CLIENTS = "API clients"
 TAG_STATS = "Dashboard & statistics"
@@ -93,6 +94,10 @@ def _tags() -> list[dict[str, Any]]:
         {"name": TAG_USERS, "description": (
             "**Module 1** — user administration (RRAP-01-010/011/012). Every change is audited. You cannot "
             "deactivate or delete yourself and the last active Administrator cannot be removed.")},
+        {"name": TAG_LEGAL, "description": (
+            "**Module 1** — terms of use, privacy policy and consent to data processing of the mobile app: the "
+            "texts in force (public), the validation made on each phone, and who validated what. Raising the "
+            "version of a text makes every phone ask for a new validation.")},
         {"name": TAG_ROLES, "description": (
             "**Module 1** — roles and their View/Add/Edit/Delete matrix per permission module "
             "(RRAP-01-007/008/009/013). `GET /roles/modules` lists the module keys used in every "

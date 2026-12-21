@@ -1,6 +1,6 @@
 """Request / response schemas of Module 1 (auth, users, roles) and of API clients and the audit log."""
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -214,6 +214,38 @@ def _clean_email(v: str) -> str:
     return v
 
 
+# ── Legal texts of the mobile app ────────────────────────────────────────────
+
+LegalKind = Literal["terms", "privacy", "data_consent"]
+
+
+class LegalAnswerOut(BaseModel):
+    document: LegalKind
+    version: str
+    language: str
+    accepted_at: datetime = Field(..., description="UTC, clock of the phone.")
+    withdrawn_at: Optional[datetime] = Field(..., description="UTC. Set when the consent was taken back.")
+
+
+LegalStatus = Literal["accepted", "outdated", "withdrawn", "none"]
+
+
+class LegalSummaryOut(BaseModel):
+    """What someone validated: the last answer given to each text."""
+    status: LegalStatus = Field(..., description="`accepted` (the three texts in force), `outdated` (an older version), "
+                                                 "`withdrawn` (data consent taken back) or `none`.")
+    at: Optional[datetime] = Field(..., description="Last answer, UTC.")
+    documents: list[LegalAnswerOut]
+
+
+def legal_out(summary: dict) -> LegalSummaryOut:
+    """A `legal_service.summary` with its times marked as UTC."""
+    def utc(d: Optional[datetime]) -> Optional[datetime]:
+        return d.replace(tzinfo=timezone.utc) if d else None
+    return LegalSummaryOut(status=summary["status"], at=utc(summary["at"]), documents=[
+        {**d, "accepted_at": utc(d["accepted_at"]), "withdrawn_at": utc(d["withdrawn_at"])} for d in summary["documents"]])
+
+
 class UserOut(BaseModel):
     """A user account as seen by administrators."""
     id: str
@@ -234,6 +266,8 @@ class UserOut(BaseModel):
     last_login_at: Optional[datetime]
     created_at: datetime
     roles: list[RoleRef]
+    legal: Optional[LegalSummaryOut] = Field(None, description="What the person validated in the mobile app (list and "
+                                                              "detail only).")
 
 
 class UserListOut(BaseModel):

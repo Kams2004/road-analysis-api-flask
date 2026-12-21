@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from app.api import openapi as doc
 from app.api.deps import client_route_guard, module_guard
 from app.api import health
-from app.modules.m01_security.routes import auth, users, roles
+from app.modules.m01_security.routes import auth, legal, users, roles
 from app.modules.m02_dashboard.routes import stats
 from app.modules.m03_maps.routes import map_config
 from app.modules.m03_maps.routes import map_services, route_sections, shared_trips, speed_sections
@@ -46,6 +46,12 @@ _AUTH_CLIENT = {
     ("GET", "/auth/me"), ("PATCH", "/auth/me"), ("POST", "/auth/me/password"), ("POST", "/auth/logout"),
 }
 
+# The texts are public; the app records what was validated on the phone.
+_LEGAL_CLIENT = {
+    ("GET", "/legal/documents"), ("GET", "/legal/documents/{kind}"),
+    ("POST", "/legal/acceptances"), ("POST", "/legal/acceptances/withdraw"), ("GET", "/legal/acceptances/me"),
+}
+
 _LIVE_REFRESH = {
     ("POST", "/vehicles/register"):                  ("collisions", EDIT),
     ("POST", "/vehicles/{vehicle_id}/ping"):         ("collisions", EDIT),
@@ -69,6 +75,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(health.router, tags=[doc.TAG_HEALTH])
     app.include_router(auth.router, prefix="/auth", tags=[doc.TAG_AUTH], dependencies=[client_route_guard(_AUTH_CLIENT)])
     app.include_router(users.router, prefix="/users", tags=[doc.TAG_USERS])
+    app.include_router(legal.router, prefix="/legal", tags=[doc.TAG_LEGAL], dependencies=[client_route_guard(_LEGAL_CLIENT)])
     app.include_router(roles.router, prefix="/roles", tags=[doc.TAG_ROLES])
     app.include_router(platform_settings.router, prefix="/platform-settings", tags=[doc.TAG_SETTINGS])
     app.include_router(api_clients.router, prefix="/api-clients", tags=[doc.TAG_API_CLIENTS])
