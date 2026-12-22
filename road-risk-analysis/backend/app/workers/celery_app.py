@@ -80,6 +80,8 @@ celery_app.conf.update(
         "app.workers.celery_app.refresh_collision_context": {"queue": "processing"},
         # Speed limits registered by hand (app/workers/speed_section_tasks.py)
         "app.workers.celery_app.sync_speed_sections": {"queue": "processing"},
+        # Payments still waiting for the operator (app/workers/billing_tasks.py)
+        "app.workers.celery_app.check_pending_payments": {"queue": "processing"},
     },
     beat_schedule={
         "sync-ymane-historical-events": {
@@ -143,6 +145,12 @@ celery_app.conf.update(
         "speed-sections-sync": {
             "task": "app.workers.celery_app.sync_speed_sections",
             "schedule": 3600.0,
+        },
+        # Mobile Money payments still waiting: asked to the operator, expired after 15 minutes
+        "billing-pending-payments": {
+            "task": "app.workers.celery_app.check_pending_payments",
+            "schedule": 60.0,
+            "options": {"expires": 55},
         },
         # Raw driving events past RAW_EVENT_RETENTION_DAYS (daily summaries are kept)
         "events-retention": {
@@ -251,3 +259,4 @@ from app.workers import event_feed_tasks  # noqa: E402,F401 — daily event file
 from app.workers import collision_tasks  # noqa: E402,F401 — collision-prevention context map
 from app.workers import road_tasks  # noqa: E402,F401 — road analysis of past videos (ARR)
 from app.workers import speed_section_tasks  # noqa: E402,F401 — speed limits registered by hand
+from app.workers import billing_tasks  # noqa: E402,F401 — payments of the mobile app

@@ -40,6 +40,23 @@ x-api-env: &api-env
   MEDIA_PUBLIC_URL: ${MEDIA_URL:-}               # image links of the PDF reports: the public media host (deploy.sh)
   CLOUD_OAUTH_BASE_URL: ${CLOUD_OAUTH_BASE_URL}  # Google / Microsoft sign-in return address (deploy.sh)
   SPEED_SECTIONS_URL: ${SPEED_SECTIONS_URL:-}      # speed limits registered by hand: address of the list; empty = none
+  # Mobile Money payments of the app (backend app/modules/m16_billing): operators' credentials from the server's .env
+  PAYMENT_CALLBACK_BASE_URL: ${PAYMENT_CALLBACK_BASE_URL:-}   # this API's public address, for the operators' call-backs
+  PAYMENT_SIMULATION: ${PAYMENT_SIMULATION:-false}
+  MTN_MOMO_BASE_URL: ${MTN_MOMO_BASE_URL:-https://sandbox.momodeveloper.mtn.com}
+  MTN_MOMO_TARGET_ENV: ${MTN_MOMO_TARGET_ENV:-sandbox}
+  MTN_MOMO_CURRENCY: ${MTN_MOMO_CURRENCY:-XAF}
+  MTN_MOMO_SUBSCRIPTION_KEY: ${MTN_MOMO_SUBSCRIPTION_KEY:-}
+  MTN_MOMO_API_USER: ${MTN_MOMO_API_USER:-}
+  MTN_MOMO_API_KEY: ${MTN_MOMO_API_KEY:-}
+  ORANGE_OM_BASE_URL: ${ORANGE_OM_BASE_URL:-https://api-s1.orange.cm}
+  ORANGE_OM_API_PATH: ${ORANGE_OM_API_PATH:-omcoreapis/1.0.2}
+  ORANGE_OM_CONSUMER_KEY: ${ORANGE_OM_CONSUMER_KEY:-}
+  ORANGE_OM_CONSUMER_SECRET: ${ORANGE_OM_CONSUMER_SECRET:-}
+  ORANGE_OM_API_USERNAME: ${ORANGE_OM_API_USERNAME:-}
+  ORANGE_OM_API_PASSWORD: ${ORANGE_OM_API_PASSWORD:-}
+  ORANGE_OM_CHANNEL_MSISDN: ${ORANGE_OM_CHANNEL_MSISDN:-}
+  ORANGE_OM_PIN: ${ORANGE_OM_PIN:-}
   OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}     # AI threads per video job (one job per worker process)
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}  # shown by GET /jobs/capacity ("Worker slots")
 

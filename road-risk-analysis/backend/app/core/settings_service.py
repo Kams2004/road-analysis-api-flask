@@ -5,7 +5,7 @@ the security policy, the detection validation rules, the AI validation
 mode, job processing
 (queue capacity, frame sampling, retries), cloud storage OAuth clients,
 Google sign-in client IDs, community reporting (votes, expiry), mobile app
-distances, the collision-prevention thresholds and the predefined road
+distances, free trial (`trial`) and paid access (`billing`), the collision-prevention thresholds and the predefined road
 sections (tronçons) offered by the route searches of the console and the
 global Cluster Configuration (`clustering`, app.modules.m06_hazards.clustering)
 and the dashcam overlay layouts (`osd`, app.modules.m05_ai_detection.osd_settings)
@@ -15,6 +15,7 @@ Each section is a validated pydantic model persisted as JSON in
 `system_settings`. Fields listed in SECRET_FIELDS are encrypted at rest and
 are never returned by the API — only a `<field>_set` flag is.
 """
+import re
 import time
 from datetime import datetime
 from typing import Literal
@@ -379,6 +380,53 @@ class MobileSettings(BaseModel):
         return self
 
 
+class TrialSettings(BaseModel):
+    """Free trial of the mobile app while the paid offer is prepared (app.modules.m01_security.trial)."""
+    enabled:       bool = False
+    days:          int = Field(15, ge=1, le=365)
+    # Set by the server the first time the trial is switched on (ISO, UTC): no month starts before it.
+    started_at:    str | None = None
+    # Shown on the end-of-trial page of the app ("" = none).
+    contact_email: str = Field("", max_length=200)
+
+    @field_validator("contact_email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        v = v.strip()
+        if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
+            raise ValueError("contact_email is not an e-mail address")
+        return v
+
+
+PLAN_KEYS = ("day", "month", "year")
+
+
+class PlanSettings(BaseModel):
+    price:   int = Field(..., ge=0, le=10_000_000)     # whole francs
+    days:    int = Field(..., ge=1, le=3660)
+    enabled: bool = True
+
+
+class BillingSettings(BaseModel):
+    """Paid access to the mobile app once its free trial is over (app.modules.m16_billing): the plans and
+    the Mobile Money methods offered. The operators' credentials are in the server's environment."""
+    enabled:        bool = False                       # sales open: the app shows the plans and takes payments
+    currency:       str = Field("XAF", pattern=r"^[A-Z]{3}$")
+    day:            PlanSettings = PlanSettings(price=200, days=1)
+    month:          PlanSettings = PlanSettings(price=4000, days=30)
+    year:           PlanSettings = PlanSettings(price=40000, days=365)
+    mtn_enabled:    bool = True
+    orange_enabled: bool = True
+
+    @staticmethod
+    def merge_patch(current: dict, patch: dict) -> dict:
+        """A plan sent in part keeps its other fields."""
+        out = dict(current)
+        for key, val in patch.items():
+            out[key] = {**current[key], **val} if key in PLAN_KEYS and isinstance(val, dict) else val
+        return out
+
+
 class RouteEndpoint(BaseModel):
     lat:   float = Field(..., ge=-90, le=90)
     lon:   float = Field(..., ge=-180, le=180)
@@ -474,6 +522,8 @@ SECTIONS: dict[str, type[BaseModel]] = {
     "google_signin": GoogleSigninSettings,
     "community":  CommunitySettings,
     "mobile":     MobileSettings,
+    "trial":      TrialSettings,
+    "billing":    BillingSettings,
     "collision":  CollisionSettings,
     "routes":     RoutesSettings,
     "hazard_lifecycle": HazardLifecycleSettings,
@@ -571,6 +621,10 @@ async def update_section(db: AsyncSession, section: str, patch: dict, actor: str
     current = await get_section(db, section)
     before = redact(section, current)
 
+    if section == "trial":                      # the start of the trial is the server's, set once
+        patch = {k: v for k, v in patch.items() if k != "started_at"}
+        if patch.get("enabled") and not getattr(current, "started_at", None):
+            patch["started_at"] = datetime.utcnow().replace(microsecond=0).isoformat()
     merged = current.model_dump()
     if section == "community" and "cancel_threshold" in patch and "hide_after_absent_votes" not in patch:
         patch = {**patch, "hide_after_absent_votes": patch["cancel_threshold"]}

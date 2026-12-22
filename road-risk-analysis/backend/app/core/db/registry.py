@@ -14,7 +14,7 @@ Adding a model: create app/modules/<module>/models/<name>.py (subclass
 
 def import_all_models() -> None:
     """Import every model module so all tables / mappers are registered on Base."""
-    from app.modules.m01_security.models import auth_token, legal_acceptance, user  # noqa: F401
+    from app.modules.m01_security.models import app_trial, auth_token, legal_acceptance, user  # noqa: F401
     from app.modules.m06_hazards.models import (  # noqa: F401
         cluster_area, cluster_config, cluster_zone, dataset, detection, detection_review, hazard,
         hazard_lifecycle, labelstudio_task, rejection_reason, training_sample, validation_label,
@@ -33,3 +33,4 @@ def import_all_models() -> None:
     from app.modules.m13_admin.models import audit_log, system_setting  # noqa: F401
     from app.modules.m14_reports.models import report  # noqa: F401
     from app.modules.m15_road_risk.models import arr, road  # noqa: F401
+    from app.modules.m16_billing.models import billing  # noqa: F401

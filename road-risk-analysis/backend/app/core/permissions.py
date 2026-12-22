@@ -38,6 +38,7 @@ MODULES: tuple[Module, ...] = (
     Module("reports",          "Reports & exports",                "Risk"),
     Module("settings",         "Platform settings",                "Administration"),
     Module("users",            "Users",                            "Administration"),
+    Module("billing",          "Subscriptions & payments",         "Administration"),
     Module("roles",            "Roles & permissions",              "Administration"),
     Module("api_clients",      "API clients",                      "Administration"),
     Module("audit",            "Audit trail",                      "Administration"),

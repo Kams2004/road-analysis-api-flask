@@ -3893,6 +3893,1221 @@
         "description": "---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`)."
       }
     },
+    "/trial/check": {
+      "post": {
+        "tags": [
+          "Free trial"
+        ],
+        "summary": "Check the trial of this phone",
+        "description": "Called by the app at each start and when an account signs in or out. With the signed-in user's Bearer\ntoken the account's trial counts, otherwise the phone's. The first call of a phone or an account is its\nfirst day.\n\n---\n**Authentication:** API key (`X-API-Key`) of a registered client (mobile app).",
+        "operationId": "check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialCheckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialCheckOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `api_key_required`, `invalid_api_key`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "api_key_required": {
+                    "summary": "api_key_required",
+                    "value": {
+                      "detail": {
+                        "code": "api_key_required",
+                        "message": "This endpoint requires an API key."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `device_secret_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "device_secret_invalid": {
+                    "summary": "device_secret_invalid",
+                    "value": {
+                      "detail": {
+                        "code": "device_secret_invalid",
+                        "message": "This vehicle belongs to another device."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      }
+    },
+    "/trial/accounts/{user_id}": {
+      "put": {
+        "tags": [
+          "Free trial"
+        ],
+        "summary": "Give an account extra days",
+        "description": "Adds days to an account's trial, or lifts its limit. The phone sees it at its next start. Audited as\n`user.trial`.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `users:edit`",
+        "operationId": "set_account",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The account.",
+              "title": "User Id"
+            },
+            "description": "The account."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountTrialIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountTrialOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks users:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "users",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_found": {
+                    "summary": "not_found",
+                    "value": {
+                      "detail": {
+                        "code": "not_found",
+                        "message": "User not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "users:edit",
+        "x-api-key": false
+      }
+    },
+    "/billing/offer": {
+      "get": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Plans and payment methods",
+        "description": "What the app shows on its plans page. `open` is false while sales are closed in the console or no\nmethod can be used; the app then says the offer is coming.\n\n---\n**Authentication:** API key (`X-API-Key`) of a registered client (mobile app).",
+        "operationId": "offer",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `api_key_required`, `invalid_api_key`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "api_key_required": {
+                    "summary": "api_key_required",
+                    "value": {
+                      "detail": {
+                        "code": "api_key_required",
+                        "message": "This endpoint requires an API key."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      }
+    },
+    "/billing/payments": {
+      "get": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "The account's payments",
+        "description": "The account's subscription and its 50 last payments, newest first.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`).",
+        "operationId": "my_payments",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPaymentsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BearerAuth": [],
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      },
+      "post": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Pay a plan by Mobile Money",
+        "description": "Sends a request to pay to the number given: the customer confirms it on that phone with their Mobile\nMoney code. The answer is `pending` (or `failed` when the operator refused it at once); the app then\nasks GET /billing/payments/{id} until it is `successful` or `failed`. One payment waits at a time.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`).",
+        "operationId": "pay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `method_unavailable`, `payment_pending`, `sales_closed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "sales_closed": {
+                    "summary": "sales_closed",
+                    "value": {
+                      "detail": {
+                        "code": "sales_closed",
+                        "message": "This plan is not on sale."
+                      }
+                    }
+                  },
+                  "method_unavailable": {
+                    "summary": "method_unavailable",
+                    "value": {
+                      "detail": {
+                        "code": "method_unavailable",
+                        "message": "This payment method is not available."
+                      }
+                    }
+                  },
+                  "payment_pending": {
+                    "summary": "payment_pending",
+                    "value": {
+                      "detail": {
+                        "code": "payment_pending",
+                        "message": "A payment is waiting for confirmation on the phone."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity — `phone_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "phone_invalid": {
+                    "summary": "phone_invalid",
+                    "value": {
+                      "detail": {
+                        "code": "phone_invalid",
+                        "message": "Enter a Cameroonian mobile number of 9 digits starting with 6."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BearerAuth": [],
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      }
+    },
+    "/billing/payments/{payment_id}": {
+      "get": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "One payment",
+        "description": "While `pending`, the server asks the operator (at most every few seconds).\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`).",
+        "operationId": "my_payment",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Payment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `payment_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "payment_not_found": {
+                    "summary": "payment_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "payment_not_found",
+                        "message": "Payment not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BearerAuth": [],
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      }
+    },
+    "/billing/callbacks/{method}/{payment_id}": {
+      "post": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Operator call-back",
+        "description": "Called by the operator once a payment is decided. What it says is not taken as such: the server\nasks the operator where the payment stands.\n\n---\n**Authentication:** None — public endpoint.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "method",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "mtn",
+                "orange"
+              ],
+              "type": "string",
+              "title": "Method"
+            }
+          },
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Payment Id"
+            }
+          },
+          {
+            "name": "t",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The token of this payment's call-back address.",
+              "default": "",
+              "title": "T"
+            },
+            "description": "The token of this payment's call-back address."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `payment_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "payment_not_found": {
+                    "summary": "payment_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "payment_not_found",
+                        "message": "Payment not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-api-key": false
+      }
+    },
+    "/billing/admin/summary": {
+      "get": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Subscription figures",
+        "description": "Phones in their trial, accounts paying, money received this month, payments waiting, and whether each\nmethod is offered and set up on the server.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `billing:view`",
+        "operationId": "admin_summary",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks billing:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "billing",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "billing:view",
+        "x-api-key": false
+      }
+    },
+    "/billing/admin/payments": {
+      "get": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Every payment",
+        "description": "Newest first.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `billing:view`",
+        "operationId": "admin_payments",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "successful",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mtn",
+                    "orange"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E-mail, name, receipt or the last digits of the number.",
+              "title": "Q"
+            },
+            "description": "E-mail, name, receipt or the last digits of the number."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPaymentsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks billing:view",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "billing",
+                        "action": "view"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "billing:view",
+        "x-api-key": false
+      }
+    },
+    "/billing/admin/payments/{payment_id}/check": {
+      "post": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Ask the operator again",
+        "description": "For a payment still `pending`: the server asks the operator now. Audited as `billing.check`.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `billing:edit`",
+        "operationId": "admin_check",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Payment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`, `session_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated — no credentials",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — `forbidden`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "forbidden — user lacks billing:edit",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "You do not have permission for this action.",
+                        "module": "billing",
+                        "action": "edit"
+                      }
+                    }
+                  },
+                  "forbidden_2": {
+                    "summary": "forbidden — API key not allowed on this endpoint",
+                    "value": {
+                      "detail": {
+                        "code": "forbidden",
+                        "message": "This API key is not allowed to call this endpoint."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `payment_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "payment_not_found": {
+                    "summary": "payment_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "payment_not_found",
+                        "message": "Payment not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-permission": "billing:edit",
+        "x-api-key": false
+      }
+    },
     "/roles/modules": {
       "get": {
         "tags": [
@@ -4678,7 +5893,7 @@
           "Platform settings"
         ],
         "summary": "Get every settings section",
-        "description": "Every settings section (`road_analysis`, `captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) with its current values (defaults when\nnever saved). Secrets are never returned: each secret field is replaced by a `<field>_set` boolean;\nsome sections add read-only facts (`captcha.using_test_keys`, `smtp.configured`,\n`cloud.redirect_uri`, `cloud.google_configured`, `google_signin.configured` …).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:view`",
+        "description": "Every settings section (`road_analysis`, `captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `trial`, `billing`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) with its current values (defaults when\nnever saved). Secrets are never returned: each secret field is replaced by a `<field>_set` boolean;\nsome sections add read-only facts (`captcha.using_test_keys`, `smtp.configured`,\n`cloud.redirect_uri`, `cloud.google_configured`, `google_signin.configured` …).\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:view`",
         "operationId": "get_all",
         "responses": {
           "200": {
@@ -4765,7 +5980,7 @@
           "Platform settings"
         ],
         "summary": "Update a settings section",
-        "description": "Merges the body into section `section` (`road_analysis`, `captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) and returns the section's\nnew public view (secrets as `<field>_set`). Unknown keys are ignored; omitted keys keep their value; a\nsecret that is absent or `null` is kept, an empty string clears it. The whole section is re-validated\n(`422 invalid_settings` lists the faulty fields). Changes apply to the running API within ~10 s\n(`maps` changes reset the Google tile session). Audited as `settings.update` with a redacted diff.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`",
+        "description": "Merges the body into section `section` (`road_analysis`, `captcha`, `smtp`, `maps`, `security`, `validation`, `ai_validation`, `processing`, `cloud`, `google_signin`, `community`, `mobile`, `trial`, `billing`, `collision`, `routes`, `hazard_lifecycle`, `parked_vehicle`, `clustering`, `osd`, `driver_behaviour`) and returns the section's\nnew public view (secrets as `<field>_set`). Unknown keys are ignored; omitted keys keep their value; a\nsecret that is absent or `null` is kept, an empty string clears it. The whole section is re-validated\n(`422 invalid_settings` lists the faulty fields). Changes apply to the running API within ~10 s\n(`maps` changes reset the Google tile session). Audited as `settings.update` with a redacted diff.\n\n---\n**Authentication:** Signed-in user (`Authorization: Bearer`).  \n**Permission:** `settings:edit`",
         "operationId": "put_section",
         "parameters": [
           {
@@ -41948,6 +43163,136 @@
         ],
         "title": "AccountRef"
       },
+      "AccountSubscriptionOut": {
+        "properties": {
+          "paid_until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Paid Until",
+            "description": "UTC."
+          },
+          "plan": {
+            "type": "string",
+            "title": "Plan",
+            "description": "Plan of the last payment: day, month or year."
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paid_until",
+          "plan",
+          "active"
+        ],
+        "title": "AccountSubscriptionOut",
+        "description": "What an account paid for the mobile app."
+      },
+      "AccountTrialIn": {
+        "properties": {
+          "extra_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 0.0,
+            "title": "Extra Days",
+            "description": "Days added to the account's trial."
+          },
+          "unlimited": {
+            "type": "boolean",
+            "title": "Unlimited",
+            "description": "No limit for this account."
+          }
+        },
+        "type": "object",
+        "required": [
+          "extra_days",
+          "unlimited"
+        ],
+        "title": "AccountTrialIn"
+      },
+      "AccountTrialOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "open",
+              "ended",
+              "unlimited",
+              "unused"
+            ],
+            "title": "State",
+            "description": "`off` (no trial), `open`, `ended`, `unlimited` (staff account or given by an administrator) or `unused` (never used the app)."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "UTC."
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At",
+            "description": "UTC."
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left",
+            "description": "Whole days left; 0 on the last day."
+          },
+          "extra_days": {
+            "type": "integer",
+            "title": "Extra Days",
+            "description": "Days given by an administrator."
+          },
+          "unlimited": {
+            "type": "boolean",
+            "title": "Unlimited",
+            "description": "No limit, given by an administrator."
+          },
+          "staff": {
+            "type": "boolean",
+            "title": "Staff",
+            "description": "Staff accounts are never blocked."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "started_at",
+          "ends_at",
+          "days_left",
+          "extra_days",
+          "unlimited",
+          "staff"
+        ],
+        "title": "AccountTrialOut",
+        "description": "Where an account stands in the free trial of the mobile app."
+      },
       "ActivityIn": {
         "properties": {
           "screen": {
@@ -42016,6 +43361,254 @@
         ],
         "title": "AdminPasswordOut",
         "description": "Outcome of an administrator password action."
+      },
+      "AdminPaymentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Plan"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "mtn",
+              "orange"
+            ],
+            "title": "Method"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone",
+            "description": "Masked: 6 •• •• 12 34."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "successful",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Failed: refused | expired | unreachable | rejected."
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt",
+            "description": "Once paid."
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Name"
+          },
+          "provider_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Ref"
+          },
+          "provider_txn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Txn"
+          },
+          "provider_said": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Said"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "plan",
+          "days",
+          "amount",
+          "currency",
+          "method",
+          "phone",
+          "status",
+          "simulated",
+          "created_at",
+          "paid_at",
+          "period_start",
+          "period_end",
+          "user_id",
+          "user_email",
+          "user_name",
+          "provider_ref",
+          "provider_txn",
+          "provider_said",
+          "checked_at",
+          "app_version"
+        ],
+        "title": "AdminPaymentOut"
+      },
+      "AdminPaymentsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminPaymentOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "AdminPaymentsOut"
       },
       "AiClassThresholds": {
         "properties": {
@@ -54705,6 +56298,67 @@
         "title": "MessageOut",
         "description": "Human-readable confirmation."
       },
+      "MethodOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "mtn",
+              "orange"
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "MethodOut"
+      },
+      "MethodStateOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "mtn",
+              "orange"
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Offered in the console settings."
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "The operator's credentials are set on the server."
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "enabled",
+          "configured",
+          "simulated"
+        ],
+        "title": "MethodStateOut"
+      },
       "MethodologyOut": {
         "properties": {
           "version": {
@@ -55869,6 +57523,26 @@
         "title": "ModuleOut",
         "description": "A permission module."
       },
+      "MyPaymentsOut": {
+        "properties": {
+          "subscription": {
+            "$ref": "#/components/schemas/SubscriptionOut"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subscription",
+          "items"
+        ],
+        "title": "MyPaymentsOut"
+      },
       "NearbyQueryIn": {
         "properties": {
           "latitude": {
@@ -55934,6 +57608,53 @@
         ],
         "title": "OAuthCompleteIn",
         "description": "Parameters the provider appended to the OAuth callback URL."
+      },
+      "OfferOut": {
+        "properties": {
+          "open": {
+            "type": "boolean",
+            "title": "Open",
+            "description": "Sales open, with at least one plan and one method usable."
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/PlanOut"
+            },
+            "type": "array",
+            "title": "Plans"
+          },
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/MethodOut"
+            },
+            "type": "array",
+            "title": "Methods"
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "Test stack: no money moves."
+          },
+          "trial_days": {
+            "type": "integer",
+            "title": "Trial Days",
+            "description": "Length of the free trial set in the console."
+          }
+        },
+        "type": "object",
+        "required": [
+          "open",
+          "currency",
+          "plans",
+          "methods",
+          "simulated",
+          "trial_days"
+        ],
+        "title": "OfferOut"
       },
       "OptionsOut": {
         "properties": {
@@ -56711,6 +58432,203 @@
         "title": "PathZoneOut",
         "description": "Where fleet exceptions happened on the path: the events of one 150 m cell."
       },
+      "PaymentIn": {
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Plan"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "mtn",
+              "orange"
+            ],
+            "title": "Method"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 9,
+            "title": "Phone",
+            "description": "The Mobile Money number that pays (9 digits, +237 allowed)."
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9._-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan",
+          "method",
+          "phone"
+        ],
+        "title": "PaymentIn"
+      },
+      "PaymentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Plan"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "mtn",
+              "orange"
+            ],
+            "title": "Method"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone",
+            "description": "Masked: 6 •• •• 12 34."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "successful",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Failed: refused | expired | unreachable | rejected."
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt",
+            "description": "Once paid."
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "plan",
+          "days",
+          "amount",
+          "currency",
+          "method",
+          "phone",
+          "status",
+          "simulated",
+          "created_at",
+          "paid_at",
+          "period_start",
+          "period_end"
+        ],
+        "title": "PaymentOut"
+      },
       "PermissionRow": {
         "properties": {
           "module": {
@@ -57050,6 +58968,35 @@
         ],
         "title": "PlaceTownOut",
         "description": "A town with its hazards per quartier (filter facets of the Hazard Track)."
+      },
+      "PlanOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Key"
+          },
+          "price": {
+            "type": "integer",
+            "title": "Price",
+            "description": "Whole francs."
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "price",
+          "days"
+        ],
+        "title": "PlanOut"
       },
       "PointResolutionOut": {
         "properties": {
@@ -64284,6 +66231,101 @@
         "title": "StreamTestOut",
         "description": "Result of a connection test. On success `width`/`height` are present, on failure `error`."
       },
+      "SubscriptionOut": {
+        "properties": {
+          "paid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Until",
+            "description": "UTC; empty when the account never paid."
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "month",
+                  "year"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active"
+        ],
+        "title": "SubscriptionOut"
+      },
+      "SummaryOut": {
+        "properties": {
+          "phones_in_trial": {
+            "type": "integer",
+            "title": "Phones In Trial"
+          },
+          "subscribers": {
+            "type": "integer",
+            "title": "Subscribers",
+            "description": "Accounts whose paid access has not ended."
+          },
+          "revenue_month": {
+            "type": "integer",
+            "title": "Revenue Month",
+            "description": "Paid this calendar month (UTC), simulated payments left out."
+          },
+          "payments_month": {
+            "type": "integer",
+            "title": "Payments Month"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/MethodStateOut"
+            },
+            "type": "array",
+            "title": "Methods"
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phones_in_trial",
+          "subscribers",
+          "revenue_month",
+          "payments_month",
+          "pending",
+          "currency",
+          "methods",
+          "simulated"
+        ],
+        "title": "SummaryOut"
+      },
       "SwitchIn": {
         "properties": {
           "enabled": {
@@ -65832,6 +67874,144 @@
         "title": "TrendsOut",
         "description": "Exceptions over time, by hour of day and by weekday."
       },
+      "TrialCheckIn": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._-]+$",
+            "title": "Device Id",
+            "description": "The phone's random id (its vehicle id)."
+          },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version",
+            "examples": [
+              "1.3.3"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id"
+        ],
+        "title": "TrialCheckIn"
+      },
+      "TrialCheckOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "open",
+              "paid",
+              "ended",
+              "unlimited"
+            ],
+            "title": "State",
+            "description": "`off`: no trial, the app is free. `open`: in its trial. `paid`: the account paid, until `ends_at`. `ended`: the app shows its plans page. `unlimited`: staff account, or no limit given by an administrator."
+          },
+          "counted_for": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "account"
+            ],
+            "title": "Counted For",
+            "description": "The phone (no account signed in) or the account."
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days",
+            "description": "Length of the trial set in the console."
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At",
+            "description": "UTC; empty when `off` or `unlimited`."
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left",
+            "description": "Whole days left; 0 on the last day."
+          },
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email",
+            "description": "Shown on the end-of-trial page; empty when none is set."
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "month",
+                  "year"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan",
+            "description": "`paid`: the plan of the last payment."
+          },
+          "sales_open": {
+            "type": "boolean",
+            "title": "Sales Open",
+            "description": "Plans can be bought (GET /billing/offer).",
+            "default": false
+          },
+          "account_required": {
+            "type": "boolean",
+            "title": "Account Required",
+            "description": "`ended` without an account: the app asks to create one to pay.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "counted_for",
+          "days",
+          "ends_at",
+          "days_left",
+          "contact_email"
+        ],
+        "title": "TrialCheckOut"
+      },
       "TypeCount": {
         "properties": {
           "type": {
@@ -66325,6 +68505,28 @@
             ],
             "description": "What the person validated in the mobile app (list and detail only)."
           },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountTrialOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free trial of the mobile app (list and detail only)."
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountSubscriptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Paid access to the mobile app, when the account ever paid (list and detail only)."
+          },
           "invite_link": {
             "anyOf": [
               {
@@ -66511,6 +68713,28 @@
               }
             ],
             "description": "What the person validated in the mobile app (list and detail only)."
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountTrialOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free trial of the mobile app (list and detail only)."
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountSubscriptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Paid access to the mobile app, when the account ever paid (list and detail only)."
           }
         },
         "type": "object",
@@ -69460,6 +71684,14 @@
     {
       "name": "Legal texts",
       "description": "**Module 1** — terms of use, privacy policy and consent to data processing of the mobile app: the texts in force (public), the validation made on each phone, and who validated what. Raising the version of a text makes every phone ask for a new validation."
+    },
+    {
+      "name": "Free trial",
+      "description": "**Module 1** — free trial of the mobile app while the paid offer is prepared: each phone, then each account once signed in, has the number of days set in Settings → Mobile app → Trial from its first use; staff accounts are never blocked and an administrator can give an account extra days."
+    },
+    {
+      "name": "Subscriptions & payments",
+      "description": "**Module 16** — paid access to the mobile app once its trial is over: plans (day, month, year) set in Settings → Mobile app → Subscriptions, paid by MTN Mobile Money or Orange Money from a signed-in account. The server makes each payment from the plan in force, sends it to the operator and checks it until it is paid or refused; the operator's call-back only makes it check again."
     },
     {
       "name": "Roles & permissions",

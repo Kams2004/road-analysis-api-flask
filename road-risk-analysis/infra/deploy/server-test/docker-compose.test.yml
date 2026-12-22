@@ -33,6 +33,23 @@ x-api-env: &api-env
   TEMP_DIR: /tmp/road_analysis
   WEB_BASE_URL: ${WEB_URL}
   SPEED_SECTIONS_URL: ${SPEED_SECTIONS_URL:-}      # speed limits registered by hand: address of the list; empty = none
+  # Mobile Money payments of the app (backend app/modules/m16_billing): operators' credentials from the server's .env
+  PAYMENT_CALLBACK_BASE_URL: ${PAYMENT_CALLBACK_BASE_URL:-}   # this API's public address, for the operators' call-backs
+  PAYMENT_SIMULATION: ${PAYMENT_SIMULATION:-true}
+  MTN_MOMO_BASE_URL: ${MTN_MOMO_BASE_URL:-https://sandbox.momodeveloper.mtn.com}
+  MTN_MOMO_TARGET_ENV: ${MTN_MOMO_TARGET_ENV:-sandbox}
+  MTN_MOMO_CURRENCY: ${MTN_MOMO_CURRENCY:-XAF}
+  MTN_MOMO_SUBSCRIPTION_KEY: ${MTN_MOMO_SUBSCRIPTION_KEY:-}
+  MTN_MOMO_API_USER: ${MTN_MOMO_API_USER:-}
+  MTN_MOMO_API_KEY: ${MTN_MOMO_API_KEY:-}
+  ORANGE_OM_BASE_URL: ${ORANGE_OM_BASE_URL:-https://api-s1.orange.cm}
+  ORANGE_OM_API_PATH: ${ORANGE_OM_API_PATH:-omcoreapis/1.0.2}
+  ORANGE_OM_CONSUMER_KEY: ${ORANGE_OM_CONSUMER_KEY:-}
+  ORANGE_OM_CONSUMER_SECRET: ${ORANGE_OM_CONSUMER_SECRET:-}
+  ORANGE_OM_API_USERNAME: ${ORANGE_OM_API_USERNAME:-}
+  ORANGE_OM_API_PASSWORD: ${ORANGE_OM_API_PASSWORD:-}
+  ORANGE_OM_CHANNEL_MSISDN: ${ORANGE_OM_CHANNEL_MSISDN:-}
+  ORANGE_OM_PIN: ${ORANGE_OM_PIN:-}
   MEDIA_PUBLIC_URL: ${MEDIA_URL:-}               # image links of the PDF reports: the public media port
   CLOUD_OAUTH_BASE_URL: http://localhost:3000
   OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}

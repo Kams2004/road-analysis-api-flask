@@ -31,6 +31,7 @@ PUBLIC = {
     ("get", "/legal/documents"),
     ("get", "/legal/documents/{kind}"),
     ("get", "/trips/shared/{token}"),      # the link is the secret
+    ("post", "/billing/callbacks/{method}/{payment_id}"),   # the operators; signed address, only makes the server check
 }
 
 

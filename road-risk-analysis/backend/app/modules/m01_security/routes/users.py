@@ -17,10 +17,12 @@ from app.core.db.session import get_db
 from app.modules.m01_security.models.user import Role, User, UserRole, UserStatus
 from app.modules.m01_security.schemas import (
     AdminPasswordIn, AdminPasswordOut, MessageOut, UserCreateIn, UserCreateOut,
-    LegalStatus, UserListOut, UserOut, UserUpdateIn, legal_out,
+    LegalStatus, UserListOut, UserOut, UserUpdateIn, legal_out, subscription_out, trial_out,
 )
+from app.modules.m16_billing.service import subscriptions_of
 from app.core import audit
-from app.modules.m01_security import legal_service
+from app.core.settings_service import get_cached
+from app.modules.m01_security import legal_service, trial
 from app.modules.m01_security.auth_service import (
     active_admin_count, issue_reset_link, revoke_sessions, security_settings, user_out,
 )
@@ -135,7 +137,11 @@ async def list_users(
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
     rows = (await db.execute(q.order_by(User.full_name, User.id).offset(skip).limit(limit))).scalars().all()
     texts = await legal_service.summaries_of_users(db, [u.id for u in rows])
-    return UserListOut(total=total, items=[user_out(u).model_copy(update={"legal": legal_out(texts[u.id])}) for u in rows])
+    trials = await trial.of_users(db, await get_cached(db, "trial"), list(rows))  # type: ignore[arg-type]
+    subs = await subscriptions_of(db, [u.id for u in rows])
+    return UserListOut(total=total, items=[user_out(u).model_copy(update={
+        "legal": legal_out(texts[u.id]), "trial": trial_out(trials[u.id]),
+        "subscription": subscription_out(subs.get(u.id))}) for u in rows])
 
 
 @router.get("/{user_id}", response_model=UserOut, summary="Get a user", responses=errors(_E_404))
@@ -143,7 +149,10 @@ async def get_user(user_id: str, db: AsyncSession = Depends(get_db),
                    _: Principal = Depends(require("users", "view"))):
     user = await _get_user(db, user_id)
     texts = await legal_service.summaries_of_users(db, [user.id])
-    return user_out(user).model_copy(update={"legal": legal_out(texts[user.id])})
+    trials = await trial.of_users(db, await get_cached(db, "trial"), [user])  # type: ignore[arg-type]
+    subs = await subscriptions_of(db, [user.id])
+    return user_out(user).model_copy(update={"legal": legal_out(texts[user.id]), "trial": trial_out(trials[user.id]),
+                                             "subscription": subscription_out(subs.get(user.id))})
 
 
 @router.post("/", response_model=UserCreateOut, status_code=201, summary="Create a user",

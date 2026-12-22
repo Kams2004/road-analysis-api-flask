@@ -43,6 +43,8 @@ TAG_HEALTH = "Health"
 TAG_AUTH = "Authentication"
 TAG_USERS = "Users"
 TAG_LEGAL = "Legal texts"
+TAG_TRIAL = "Free trial"
+TAG_BILLING = "Subscriptions & payments"
 TAG_ROLES = "Roles & permissions"
 TAG_API_CLIENTS = "API clients"
 TAG_STATS = "Dashboard & statistics"
@@ -98,6 +100,15 @@ def _tags() -> list[dict[str, Any]]:
             "**Module 1** — terms of use, privacy policy and consent to data processing of the mobile app: the "
             "texts in force (public), the validation made on each phone, and who validated what. Raising the "
             "version of a text makes every phone ask for a new validation.")},
+        {"name": TAG_TRIAL, "description": (
+            "**Module 1** — free trial of the mobile app while the paid offer is prepared: each phone, then each "
+            "account once signed in, has the number of days set in Settings → Mobile app → Trial from its first "
+            "use; staff accounts are never blocked and an administrator can give an account extra days.")},
+        {"name": TAG_BILLING, "description": (
+            "**Module 16** — paid access to the mobile app once its trial is over: plans (day, month, year) set "
+            "in Settings → Mobile app → Subscriptions, paid by MTN Mobile Money or Orange Money from a signed-in "
+            "account. The server makes each payment from the plan in force, sends it to the operator and checks "
+            "it until it is paid or refused; the operator's call-back only makes it check again.")},
         {"name": TAG_ROLES, "description": (
             "**Module 1** — roles and their View/Add/Edit/Delete matrix per permission module "
             "(RRAP-01-007/008/009/013). `GET /roles/modules` lists the module keys used in every "

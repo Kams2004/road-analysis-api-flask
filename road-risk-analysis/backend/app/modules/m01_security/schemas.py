@@ -246,6 +246,42 @@ def legal_out(summary: dict) -> LegalSummaryOut:
         {**d, "accepted_at": utc(d["accepted_at"]), "withdrawn_at": utc(d["withdrawn_at"])} for d in summary["documents"]])
 
 
+# ── Free trial of the mobile app ─────────────────────────────────────────────
+
+TrialState = Literal["off", "open", "ended", "unlimited", "unused"]
+
+
+class AccountTrialOut(BaseModel):
+    """Where an account stands in the free trial of the mobile app."""
+    state: TrialState = Field(..., description="`off` (no trial), `open`, `ended`, `unlimited` (staff account or "
+                                               "given by an administrator) or `unused` (never used the app).")
+    started_at: Optional[datetime] = Field(..., description="UTC.")
+    ends_at: Optional[datetime] = Field(..., description="UTC.")
+    days_left: Optional[int] = Field(..., description="Whole days left; 0 on the last day.")
+    extra_days: int = Field(..., description="Days given by an administrator.")
+    unlimited: bool = Field(..., description="No limit, given by an administrator.")
+    staff: bool = Field(..., description="Staff accounts are never blocked.")
+
+
+def trial_out(v: dict) -> AccountTrialOut:
+    utc = lambda d: d.replace(tzinfo=timezone.utc) if d else None  # noqa: E731
+    return AccountTrialOut(**{**v, "started_at": utc(v["started_at"]), "ends_at": utc(v["ends_at"])})
+
+
+class AccountSubscriptionOut(BaseModel):
+    """What an account paid for the mobile app."""
+    paid_until: datetime = Field(..., description="UTC.")
+    plan: str = Field(..., description="Plan of the last payment: day, month or year.")
+    active: bool
+
+
+def subscription_out(sub) -> Optional[AccountSubscriptionOut]:
+    if sub is None:
+        return None
+    return AccountSubscriptionOut(paid_until=sub.paid_until.replace(tzinfo=timezone.utc), plan=sub.plan,
+                                  active=sub.paid_until > datetime.now(timezone.utc).replace(tzinfo=None))
+
+
 class UserOut(BaseModel):
     """A user account as seen by administrators."""
     id: str
@@ -268,6 +304,9 @@ class UserOut(BaseModel):
     roles: list[RoleRef]
     legal: Optional[LegalSummaryOut] = Field(None, description="What the person validated in the mobile app (list and "
                                                               "detail only).")
+    trial: Optional[AccountTrialOut] = Field(None, description="Free trial of the mobile app (list and detail only).")
+    subscription: Optional[AccountSubscriptionOut] = Field(None, description="Paid access to the mobile app, when the "
+                                                                             "account ever paid (list and detail only).")
 
 
 class UserListOut(BaseModel):

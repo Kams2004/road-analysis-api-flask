@@ -349,6 +349,30 @@ class Settings(BaseSettings):
     SPEED_SECTIONS_URL: str = ""
     SPEED_SECTIONS_SYNC_HOURS: float = 24.0
 
+    # ── Payments of the mobile app (app/modules/m16_billing) ───────────────
+    # Public address of this API, which the operators call back once a payment is decided
+    # (e.g. https://api.example.com); "" = no call-back, the server asks the operator itself.
+    PAYMENT_CALLBACK_BASE_URL: str = ""
+    # Test stacks only: both methods answer by themselves, no money moves (paid after a few seconds;
+    # a number ending in 99 is refused, one ending in 98 never answers). Never in production.
+    PAYMENT_SIMULATION: bool = False
+    # MTN Mobile Money: MoMo Open API, Collection (request to pay). Given by MTN with the merchant account.
+    MTN_MOMO_BASE_URL: str = "https://sandbox.momodeveloper.mtn.com"
+    MTN_MOMO_TARGET_ENV: str = "sandbox"
+    MTN_MOMO_CURRENCY: str = "XAF"                  # the sandbox takes EUR only
+    MTN_MOMO_SUBSCRIPTION_KEY: str = ""
+    MTN_MOMO_API_USER: str = ""
+    MTN_MOMO_API_KEY: str = ""
+    # Orange Money Cameroun: merchant payment API. Given by Orange with the merchant account.
+    ORANGE_OM_BASE_URL: str = "https://api-s1.orange.cm"
+    ORANGE_OM_API_PATH: str = "omcoreapis/1.0.2"
+    ORANGE_OM_CONSUMER_KEY: str = ""
+    ORANGE_OM_CONSUMER_SECRET: str = ""
+    ORANGE_OM_API_USERNAME: str = ""
+    ORANGE_OM_API_PASSWORD: str = ""
+    ORANGE_OM_CHANNEL_MSISDN: str = ""              # the merchant's Orange Money number
+    ORANGE_OM_PIN: str = ""
+
     # ── Platform security / users (Module 1) ───────────────────────────────
     # Master switch. When False every route stays open exactly as before
     # (used by docker-compose.demo.yml so the simulator and an unconfigured
