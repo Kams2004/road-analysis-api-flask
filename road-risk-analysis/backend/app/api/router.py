@@ -56,7 +56,7 @@ _LEGAL_CLIENT = {
 # The app asks at each start whether its trial is over.
 _TRIAL_CLIENT = {("POST", "/trial/check")}
 _BILLING_CLIENT = {("GET", "/billing/offer"), ("POST", "/billing/payments"), ("GET", "/billing/payments"),
-                   ("GET", "/billing/payments/{payment_id}")}
+                   ("GET", "/billing/payments/{payment_id}"), ("POST", "/billing/payments/{payment_id}/receipt")}
 
 _LIVE_REFRESH = {
     ("POST", "/vehicles/register"):                  ("collisions", EDIT),

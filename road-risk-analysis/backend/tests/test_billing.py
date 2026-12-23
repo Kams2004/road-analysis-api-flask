@@ -48,6 +48,24 @@ def test_simulator(monkeypatch):
 
 # ── API against a real database ──────────────────────────────────────────────
 
+def test_receipt_pdf():
+    from app.modules.m16_billing import receipt
+    paid = datetime(2026, 12, 31, 23, 30)                      # 00:30 on 1 January in Cameroon
+    common = dict(receipt="WF261231-ABC123", amount=4000, currency="XAF", plan="month", days=30, method="mtn",
+                  phone="6 •• •• 34 56", paid_at=paid, period_start=paid, period_end=paid + timedelta(days=30),
+                  email="someone@example.com", operator_ref=None)
+    for lang in ("fr", "en", "es", "de"):                      # an unknown language falls back on French
+        pdf = receipt.render(**common, name="A" * 90, lang=lang)
+        assert pdf.startswith(b"%PDF") and len(pdf) > 20_000
+    assert receipt.money(42000) == "42\u00a0000\u00a0FCFA" and receipt.money(200) == "200\u00a0FCFA"
+    assert receipt.file_name("WF261231-ABC123", "en") == "Receipt-WakaFine-WF261231-ABC123.pdf"
+    assert receipt.TEXTS["fr"]["day"](1, "janvier", 2027) == "1er janvier 2027"
+    # an address is signed for one payment and one end
+    t = svc.receipt_token("p1", 1000)
+    assert len(t) == 40 and t != svc.receipt_token("p1", 1001) and t != svc.receipt_token("p2", 1000)
+    assert t != svc.callback_token("p1")
+
+
 async def _billing(**value):
     from app.core.db.session import AsyncSessionLocal
     from app.core import settings_service as ss
@@ -100,6 +118,20 @@ async def test_trial_over_then_paid(api, monkeypatch):  # noqa: F811
     r = (await check(device, mine)).json()
     assert (r["state"], r["plan"]) == ("paid", "month") and r["days_left"] in (29, 30), r
 
+    # its receipt: an address good for a while, then the PDF without key or session
+    r = await api.post(f"/billing/payments/{pay['id']}/receipt", params={"lang": "en"}, headers=mine)
+    assert r.status_code == 200, r.text
+    link = r.json()
+    assert link["file_name"].startswith("Receipt-WakaFine-WF") and link["path"].startswith(f"/billing/receipts/{pay['id']}.pdf?")
+    r = await api.get(link["path"])
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF")
+    assert link["file_name"] in r.headers["content-disposition"]
+    assert (await api.get(link["path"][:-10] + "0000000000")).status_code in (404, 422)        # altered
+    past = int(time.time()) - 5
+    r = await api.get(f"/billing/receipts/{pay['id']}.pdf", params={"e": past, "t": svc.receipt_token(pay["id"], past)})
+    assert r.status_code == 404                                                                 # expired
+    assert (await api.post(f"/billing/payments/{pay['id']}/receipt", headers=api.key)).status_code == 401
+
     # a second payment adds to the first
     r = await api.post("/billing/payments", json={**body, "plan": "day", "method": "orange"}, headers=mine)
     assert r.json()["status"] in ("pending", "successful")
@@ -113,10 +145,13 @@ async def test_trial_over_then_paid(api, monkeypatch):  # noqa: F811
     r = await api.post("/billing/payments", json={**body, "phone": "677123499"}, headers=mine)
     r = (await api.get(f"/billing/payments/{r.json()['id']}", headers=mine)).json()
     assert (r["status"], r["reason"]) == ("failed", "refused")
+    r2 = await api.post(f"/billing/payments/{r['id']}/receipt", headers=mine)
+    assert r2.status_code == 409 and r2.json()["detail"]["code"] == "receipt_unavailable"
 
     # someone else's payment, a forged call-back
     other = {**api.key, "Authorization": f"Bearer {(await _register(api, _email())).json()['token']}"}
     assert (await api.get(f"/billing/payments/{pay['id']}", headers=other)).status_code == 404
+    assert (await api.post(f"/billing/payments/{pay['id']}/receipt", headers=other)).status_code == 404
     assert (await api.post(f"/billing/callbacks/mtn/{pay['id']}?t=nope")).status_code == 404
     assert (await api.post(f"/billing/callbacks/mtn/{pay['id']}?t={svc.callback_token(pay['id'])}")).status_code == 200
 

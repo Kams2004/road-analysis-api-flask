@@ -32,6 +32,7 @@ PUBLIC = {
     ("get", "/legal/documents/{kind}"),
     ("get", "/trips/shared/{token}"),      # the link is the secret
     ("post", "/billing/callbacks/{method}/{payment_id}"),   # the operators; signed address, only makes the server check
+    ("get", "/billing/receipts/{payment_id}.pdf"),          # the phone's browser; address signed for 10 minutes by the account
 }
 
 

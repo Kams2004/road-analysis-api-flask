@@ -4588,6 +4588,296 @@
         "x-api-key": true
       }
     },
+    "/billing/payments/{payment_id}/receipt": {
+      "post": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "Address of a receipt",
+        "description": "The address of the receipt of one of the account's paid payments, as a PDF in French, English or\nSpanish. It is good for 10 minutes and needs neither the app's key nor a session, so the app hands it to\nthe phone's browser, which downloads the file.\n\n---\n**Authentication:** The signed-in user's own session (`Authorization: Bearer`), directly or through the mobile app (`X-API-Key` + `Authorization: Bearer`).",
+        "operationId": "receipt_link",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Payment Id"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "fr",
+                "en",
+                "es"
+              ],
+              "type": "string",
+              "default": "fr",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptLinkOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated — `not_authenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "not_authenticated": {
+                    "summary": "not_authenticated",
+                    "value": {
+                      "detail": {
+                        "code": "not_authenticated",
+                        "message": "Please sign in."
+                      }
+                    }
+                  },
+                  "session_expired": {
+                    "summary": "session_expired — token unknown, expired or revoked",
+                    "value": {
+                      "detail": {
+                        "code": "session_expired",
+                        "message": "Your session has expired. Please sign in again."
+                      }
+                    }
+                  },
+                  "invalid_api_key": {
+                    "summary": "invalid_api_key",
+                    "value": {
+                      "detail": {
+                        "code": "invalid_api_key",
+                        "message": "Unknown or revoked API key."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — `payment_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "payment_not_found": {
+                    "summary": "payment_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "payment_not_found",
+                        "message": "Payment not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — `receipt_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "receipt_unavailable": {
+                    "summary": "receipt_unavailable",
+                    "value": {
+                      "detail": {
+                        "code": "receipt_unavailable",
+                        "message": "Only a paid payment has a receipt."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BearerAuth": [],
+            "ApiKeyAuth": []
+          }
+        ],
+        "x-api-key": true
+      }
+    },
+    "/billing/receipts/{payment_id}.pdf": {
+      "get": {
+        "tags": [
+          "Subscriptions & payments"
+        ],
+        "summary": "A receipt (PDF)",
+        "description": "The receipt, by the address POST /billing/payments/{id}/receipt gave. A wrong, altered or expired\naddress answers as an unknown payment.\n\n---\n**Authentication:** None — public endpoint.",
+        "operationId": "receipt_file",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Payment Id"
+            }
+          },
+          {
+            "name": "e",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "Until when the address is good (Unix seconds).",
+              "title": "E"
+            },
+            "description": "Until when the address is good (Unix seconds)."
+          },
+          {
+            "name": "t",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The signature of the address.",
+              "title": "T"
+            },
+            "description": "The signature of the address."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "fr",
+                "en",
+                "es"
+              ],
+              "type": "string",
+              "default": "fr",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "404": {
+            "description": "Not found — `payment_not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "payment_not_found": {
+                    "summary": "payment_not_found",
+                    "value": {
+                      "detail": {
+                        "code": "payment_not_found",
+                        "message": "Payment not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests — `rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "rate_limited": {
+                    "summary": "rate_limited",
+                    "value": {
+                      "detail": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please wait a minute and try again."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-api-key": false
+      }
+    },
     "/billing/callbacks/{method}/{payment_id}": {
       "post": {
         "tags": [
@@ -60595,6 +60885,31 @@
         ],
         "title": "RebuildOut",
         "description": "Result of a hazard rebuild."
+      },
+      "ReceiptLinkOut": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "To add to the API's address: /billing/receipts/{id}.pdf?e=…&t=…&lang=…"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "file_name",
+          "expires_at"
+        ],
+        "title": "ReceiptLinkOut"
       },
       "RecommendedAction": {
         "type": "string",

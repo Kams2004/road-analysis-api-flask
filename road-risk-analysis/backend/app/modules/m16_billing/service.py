@@ -96,6 +96,15 @@ def callback_token(payment_id: str) -> str:
     return hmac.new(settings.SECRET_KEY.encode(), f"billing:{payment_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
+RECEIPT_LINK_S = 600            # how long the address of a receipt stays good
+
+
+def receipt_token(payment_id: str, expires: int) -> str:
+    """Signs the address of one receipt until `expires` (Unix seconds): the phone's browser, which downloads the
+    PDF, carries neither the app's key nor the account's session."""
+    return hmac.new(settings.SECRET_KEY.encode(), f"receipt:{payment_id}:{expires}".encode(), hashlib.sha256).hexdigest()[:40]
+
+
 def _request(p: Payment) -> providers.Request:
     return providers.Request(payment_id=p.id, amount=p.amount, currency=p.currency, msisdn=p.msisdn,
                              description=f"Waka Fine {p.days} j", callback_url=callback_url(p.id, p.method),

@@ -5,16 +5,19 @@
   POST   /billing/payments                          the app, signed in: pay a plan by Mobile Money
   GET    /billing/payments                          the app, signed in: the account's payments and its subscription
   GET    /billing/payments/{payment_id}             the app, signed in: one payment (asks the operator while pending)
+  POST   /billing/payments/{payment_id}/receipt     the app, signed in: the address of the receipt (PDF), good 10 minutes
+  GET    /billing/receipts/{payment_id}.pdf         the phone's browser: the receipt, by that address
   POST   /billing/callbacks/{method}/{payment_id}   the operators: a payment was decided (makes the server check it)
   GET    /billing/admin/summary                     console: figures and the state of each method
   GET    /billing/admin/payments                    console: every payment
   POST   /billing/admin/payments/{payment_id}/check console: ask the operator again
 """
 import hmac
+import time
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +29,7 @@ from app.core.audit import client_ip
 from app.core.db.session import get_db
 from app.core.settings_service import get_cached
 from app.modules.m01_security.models.user import User
+from app.modules.m16_billing import receipt as receipt_pdf
 from app.modules.m16_billing import service as svc
 from app.modules.m16_billing.models.billing import Payment
 
@@ -34,10 +38,12 @@ router = APIRouter()
 PAYMENTS_PER_HOUR = 12          # per account
 POLLS_PER_MIN = 40              # per account
 CALLBACKS_PER_MIN = 120         # per address
+RECEIPTS_PER_MIN = 20           # per address
 
 Plan = Literal["day", "month", "year"]
 Method = Literal["mtn", "orange"]
 State = Literal["pending", "successful", "failed"]
+Lang = Literal["fr", "en", "es"]
 
 _RATE = err(429, "rate_limited", "Too many requests. Please wait a minute and try again.")
 _AUTH = err(401, "not_authenticated", "Please sign in.")
@@ -92,6 +98,12 @@ class PaymentOut(BaseModel):
     paid_at: Optional[datetime]
     period_start: Optional[datetime]
     period_end: Optional[datetime]
+
+
+class ReceiptLinkOut(BaseModel):
+    path: str = Field(..., description="To add to the API's address: /billing/receipts/{id}.pdf?e=…&t=…&lang=…")
+    file_name: str
+    expires_at: datetime
 
 
 class SubscriptionOut(BaseModel):
@@ -208,6 +220,49 @@ async def my_payment(payment_id: str = Path(...), db: AsyncSession = Depends(get
     if not await rate_limit.allow(f"billing:poll:{principal.user.id}", POLLS_PER_MIN, 60):
         raise api_error(429, "rate_limited", "Too many requests. Please wait a minute and try again.")
     return _out(await svc.refresh(db, await _mine(db, principal, payment_id)))
+
+
+@router.post("/payments/{payment_id}/receipt", response_model=ReceiptLinkOut, summary="Address of a receipt",
+             responses=errors(_AUTH, _404, _RATE, err(409, "receipt_unavailable", "Only a paid payment has a receipt.")))
+async def receipt_link(payment_id: str = Path(...), lang: Lang = Query("fr"), db: AsyncSession = Depends(get_db),
+                       _client: Principal = Depends(api_client), principal: Principal = Depends(account_user)):
+    """The address of the receipt of one of the account's paid payments, as a PDF in French, English or
+    Spanish. It is good for 10 minutes and needs neither the app's key nor a session, so the app hands it to
+    the phone's browser, which downloads the file."""
+    if not await rate_limit.allow(f"billing:poll:{principal.user.id}", POLLS_PER_MIN, 60):
+        raise api_error(429, "rate_limited", "Too many requests. Please wait a minute and try again.")
+    pay = await _mine(db, principal, payment_id)
+    if pay.status != "successful" or not pay.receipt:
+        raise api_error(409, "receipt_unavailable", "Only a paid payment has a receipt.")
+    expires = int(time.time()) + svc.RECEIPT_LINK_S
+    return {"path": f"/billing/receipts/{pay.id}.pdf?e={expires}&t={svc.receipt_token(pay.id, expires)}&lang={lang}",
+            "file_name": receipt_pdf.file_name(pay.receipt, lang),
+            "expires_at": datetime.fromtimestamp(expires, timezone.utc)}
+
+
+@router.get("/receipts/{payment_id}.pdf", summary="A receipt (PDF)", openapi_extra={"x-access": "public"},
+            response_class=Response, responses={200: {"content": {"application/pdf": {}}}, **errors(_404, _RATE)})
+async def receipt_file(request: Request, payment_id: str = Path(...),
+                       e: int = Query(..., description="Until when the address is good (Unix seconds)."),
+                       t: str = Query(..., description="The signature of the address."),
+                       lang: Lang = Query("fr"), db: AsyncSession = Depends(get_db)):
+    """The receipt, by the address POST /billing/payments/{id}/receipt gave. A wrong, altered or expired
+    address answers as an unknown payment."""
+    if not await rate_limit.allow(f"billing:receipt:{client_ip(request) or 'unknown'}", RECEIPTS_PER_MIN, 60):
+        raise api_error(429, "rate_limited", "Too many requests. Please wait a minute and try again.")
+    good = e >= time.time() and hmac.compare_digest(t, svc.receipt_token(payment_id, e))
+    pay = await db.get(Payment, payment_id) if good else None
+    if pay is None or pay.status != "successful" or not pay.receipt or not pay.paid_at:
+        raise api_error(404, "payment_not_found", "Payment not found.")
+    user = await db.get(User, pay.user_id)
+    pdf = receipt_pdf.render(
+        receipt=pay.receipt, amount=pay.amount, currency=pay.currency, plan=pay.plan, days=pay.days, method=pay.method,
+        phone=svc.masked(pay.msisdn), paid_at=pay.paid_at, period_start=pay.period_start, period_end=pay.period_end,
+        name=(user.full_name or "").strip() or None if user else None, email=user.email if user else None,
+        operator_ref=pay.provider_txn, lang=lang)
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{receipt_pdf.file_name(pay.receipt, lang)}"',
+        "Cache-Control": "private, no-store"})
 
 
 @router.put("/callbacks/{method}/{payment_id}", include_in_schema=False)       # some operators call back with PUT
