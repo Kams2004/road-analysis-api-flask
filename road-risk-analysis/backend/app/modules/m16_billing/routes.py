@@ -67,6 +67,8 @@ class MethodOut(BaseModel):
 
 class OfferOut(BaseModel):
     open: bool = Field(..., description="Sales open, with at least one plan and one method usable.")
+    listed: bool = Field(False, description="Sales switched on with at least one plan: the app shows the prices, "
+                                            "even while no method can take a payment yet (`open` false).")
     currency: str
     plans: list[PlanOut]
     methods: list[MethodOut]

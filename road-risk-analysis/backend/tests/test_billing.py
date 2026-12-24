@@ -32,8 +32,12 @@ def test_plans_and_offer():
     assert BillingSettings(**merged).month.days == 30 and BillingSettings(**merged).month.price == 4500
     trial = TrialSettings()
     assert svc.offer(cfg, trial)["open"] is False                               # sales closed
+    assert svc.offer(cfg, trial)["listed"] is False
     on = BillingSettings(enabled=True)
     assert svc.offer(on, trial)["open"] is providers.simulated()                # no credentials on the laptop
+    assert svc.offer(on, trial)["listed"] is True                               # the prices show all the same
+    nobody = on.model_copy(update={"mtn_enabled": False, "orange_enabled": False})
+    assert svc.offer(nobody, trial)["open"] is False and svc.offer(nobody, trial)["listed"] is True
 
 
 def test_simulator(monkeypatch):

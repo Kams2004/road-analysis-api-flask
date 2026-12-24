@@ -57906,6 +57906,12 @@
             "title": "Open",
             "description": "Sales open, with at least one plan and one method usable."
           },
+          "listed": {
+            "type": "boolean",
+            "title": "Listed",
+            "description": "Sales switched on with at least one plan: the app shows the prices, even while no method can take a payment yet (`open` false).",
+            "default": false
+          },
           "currency": {
             "type": "string",
             "title": "Currency"

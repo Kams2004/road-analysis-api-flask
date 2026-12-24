@@ -82,7 +82,9 @@ def offer(cfg: BillingSettings, trial_cfg: TrialSettings) -> dict:
     """What the app shows: the plans on sale and the methods it can use now."""
     plans = [{"key": k, "price": p.price, "days": p.days} for k in PLAN_KEYS if (p := plan_of(cfg, k)) and p.enabled]
     usable = [m for m in methods(cfg) if m["enabled"] and m["configured"]]
-    return {"open": bool(cfg.enabled and plans and usable), "currency": cfg.currency, "plans": plans,
+    # "listed": the prices are shown; "open": they can be paid too (an operator's access is configured)
+    return {"open": bool(cfg.enabled and plans and usable), "listed": bool(cfg.enabled and plans),
+            "currency": cfg.currency, "plans": plans,
             "methods": [{"key": m["key"], "label": m["label"]} for m in usable],
             "simulated": providers.simulated(), "trial_days": trial_cfg.days}
 
